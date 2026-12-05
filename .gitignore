@@ -4,6 +4,7 @@
 !/.gitignore
 !/.gitattributes
 !/backend_main.py
+!/check.ps1
 !/cli_main.py
 !/pyproject.toml
 !/setup.py

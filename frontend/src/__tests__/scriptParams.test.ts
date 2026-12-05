@@ -3,6 +3,7 @@ import { scriptParams } from '../scriptParams'
 
 describe('scriptParams', () => {
   it('treats blank input as empty and keeps nested object values', () => {
+    expect(scriptParams('')).toEqual({})
     expect(scriptParams('  \n')).toEqual({})
     expect(scriptParams('{"stage":2,"nested":{"items":[1.5,"字",true,null]}}')).toEqual({
       stage: 2, nested: { items: [1.5, '字', true, null] },

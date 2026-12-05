@@ -75,6 +75,7 @@
 | **存储与数据迁移** | `src/service/store.py`, `src/service/secrets.py`, `src/service/log_writer.py`, `src/service/migrations/` | [storage_persistence.md](./storage_persistence.md) | SQLite WAL、凭据加密、批量写入与日志留存、Alembic 迁移链（`0001`–`0004`）与脱敏落库 |
 | **账号、网络与协议** | `src/accounts/`, `src/network/`, `src/protocol/`, `src/messaging/`, `src/config.py` | [network_protocol.md](./network_protocol.md) | HTTP 登录与风控识别、TCP `GameSocket`、`MessageRouter`、AMF3/XOR 协议、`#send` 分发与服务器探测 |
 | **脚本引擎与游戏业务** | `src/scripting/`, `src/game/`, `scripts/` | [scripting_game.md](./scripting_game.md) | 脚本动态发现、步骤组合执行、战斗状态机、道具/宠物/OCR 能力及内置专用脚本 |
+| **质量检查** | `.github/workflows/ci.yml`, `check.ps1` | [interfaces_frontend.md](./interfaces_frontend.md) | 云端 CI、Windows 自检与前后端契约一致性 |
 
 ---
 
@@ -86,7 +87,8 @@
 - SQLite 单写线程优先处理任务快照与步骤，日志走独立有界队列。控制指令在当前事务结束后取得优先权。单批锁错误按限次退避重试，最终失败只影响该批。
 - 出口调度使用配置缓存，提交与预检批量读取账号。活动日志轮询读取已落盘的数据，任务详情 SSE 继续推送每批提交的日志。
 - 在项目根目录运行 `python -m unittest tests.test_api_cli tests.test_300_concurrency -v` 验证控制队列、锁错误恢复、脱敏、关停、日志查询和 IPC。运行 `python -m tests.benchmark_300_concurrency` 执行含日志分页轮询的 30 秒本机回环压测。
-- GitHub Actions 在干净检出中编译并加载 AMF3 C++ 扩展，运行 Ruff、全量后端单测和 OpenAPI 一致性检查。前端作业从锁文件安装依赖，运行 TypeScript、Vitest 和生成类型检查。
+- 在 Windows 的干净检出中安装后端测试依赖及前端锁定依赖后，运行 `.\check.ps1`。脚本依次执行 Ruff、后端单测、OpenAPI 比对、TypeScript、Vitest 和生成类型检查，任一步骤失败即退出。
+- GitHub Actions 在推送 `main` 和提交拉取请求时执行同一批检查。后端作业额外编译并加载 AMF3 C++ 扩展，前端作业使用 Node.js 22 和 `npm ci`。
 - 本机回环压测使用 12 组、300 个模拟会话，独立客户端进程并发轮询健康检查、任务详情与日志分页，并保持两个 SSE 连接。30 秒内 45,000 条日志全部落盘并送达任务详情 SSE，全局 SSE 收到 0 条日志。健康检查 P99 为 42.04 ms，任务详情为 44.92 ms，日志分页为 54.03 ms。写入失败和日志丢弃均为 0，日志队列采样峰值为 600 条。
 
 ---
@@ -105,3 +107,4 @@
 | 2026-12-05 | 建立 OpenAPI 导出与前端类型生成流程，补齐协议、脚本和前端单测，加入 Ruff 和 CI 门禁。 | [HTTP 与前端](./interfaces_frontend.md)、[网络](./network_protocol.md)、[脚本](./scripting_game.md)、[服务编排](./service_orchestration.md)、[Worker 与出口](./workers_egress.md) |
 | 2026-12-05 | 将下行包体解码拆至协议层，`GameSocket` 负责收发和房间状态，新增合成帧和收包回归。 | [网络](./network_protocol.md) |
 | 2026-12-05 | 修正 GitHub Actions 彩色终端下的 CLI 错误提示断言。 | [HTTP 与前端](./interfaces_frontend.md) |
+| 2026-12-06 | 增加 Windows 一键自检，统一 OpenAPI 导出入口并完善云端 CI 门禁。 | [HTTP 与前端](./interfaces_frontend.md) |

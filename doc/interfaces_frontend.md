@@ -23,6 +23,7 @@
 | `src/ui/runtime_log.py` | 持久化运行诊断日志（`configure_runtime_logging`、`LoggerStream`），临时目录下的回退路径为 `aola_auto_tool/logs`。 |
 | `frontend/src/` | Vue 3 + TypeScript + Vite 前端项目，构建产物输出至 `frontend/dist`，由 FastAPI 直接托管。 |
 | `scripts/_export_openapi.py`, `doc/openapi.json` | 从 FastAPI 应用工厂导出 OpenAPI 规范，供前端生成类型。 |
+| `check.ps1`, `.github/workflows/ci.yml` | Windows 一键自检与云端质量检查。 |
 | `tests/test_api_cli.py` | 通过 FastAPI 测试客户端和本机回环 CLI 验证公开接口，使用临时 SQLite、模拟会话和模拟出口。 |
 
 ---
@@ -68,6 +69,8 @@
 - 活动任务日志分页直接返回已提交记录，通常在 200 ms 批处理窗口内可查。日志查询和 JSON 响应在线程池完成，终态查询等待已入队日志提交。
 - 会话连接、重连和断开请求的 `concurrency` 上限为 500，实际同时连接数仍受运行时登录名额与出口容量限制。
 - `GET /api/v1/scripts` 的每项记录保留 `script_id`、`name` 和 `description`。脚本声明 `PARAMS_MODEL` 时，`params_schema` 返回对应 JSON Schema，否则为 `null`。
-- 修改 HTTP 契约后，在项目根目录运行 `python -m scripts._export_openapi` 导出 `doc/openapi.json`。在 `frontend` 下运行 `npm run api:generate` 更新 `src/api.generated.ts`，用 `npm run api:check` 验证两者一致。
+- 在项目根目录运行 `python scripts/_export_openapi.py` 导出 `doc/openapi.json`。脚本加载当前检出的 FastAPI 应用工厂并直接调用 `openapi()`。生成后可用 `git diff --exit-code -- doc/openapi.json` 检查规范差异。
+- 在 `frontend` 下运行 `npm run api:generate` 更新 `src/api.generated.ts`，用 `npm run api:check` 验证两者一致。
 - 在项目根目录运行 `python -m unittest tests.test_api_cli -v`。测试覆盖携带 `Origin` 的写请求、账号脱敏、池化会话与出口排队、任务列表与详情、日志分页、SSE 断开后的任务状态及 CLI 错误响应。CLI 选项断言比较去掉终端色码后的文本，以兼容彩色 CI 日志。
 - 前端 CI 执行 `npm ci`、`npm run typecheck`、`npm run test` 和 `npm run api:check`。Vitest 用例覆盖脚本参数的 JSON 结构与数字边界，以及账号列表分页和收缩后的页码校正。
+- Windows 自检使用干净的项目检出。先在根目录运行 `python -m pip install -r requirements.lock -e ".[test]"`，再到 `frontend` 下运行 `npm ci`。回到项目根目录执行 `.\check.ps1` 跑完整套检查。

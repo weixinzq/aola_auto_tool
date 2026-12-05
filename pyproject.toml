@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["httpx>=0.28,<1", "ruff==0.15.2"]
+test = ["httpx>=0.28,<1", "ruff>=0.8,<1"]
 
 [project.scripts]
 aola = "src.interfaces.cli:main"
@@ -29,10 +29,10 @@ include = ["src*", "scripts*"]
 
 [tool.ruff]
 target-version = "py312"
-respect-gitignore = false
+line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "E722"]
+select = ["E", "F", "W", "B"]
 ignore = ["E501"]
 
 [tool.ruff.lint.flake8-bugbear]
