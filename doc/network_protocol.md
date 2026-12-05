@@ -16,8 +16,7 @@
 ### 2.1 账号认证与会话建连 (`src/accounts/`)
 | 文件路径 | 核心类/函数 | 职责说明 |
 | :--- | :--- | :--- |
-| `src/accounts/login.py` | `http_login()`, `parse_server_list()`, `select_role()`, `validate_game_login()`, `LoginResult`, `LoginBlockedError`, `ZoneData` | 异步 HTTP 登录、角色解析、服务器列表解析与风控拦截识别（429/频率限制/人机验证）。 |
-| `src/accounts/browser_login.py` | `is_captcha_page()` | 在不启动浏览器的前提下识别登录验证页/人机验证响应。 |
+| `src/accounts/login.py` | `http_login()`, `parse_server_list()`, `select_role()`, `validate_game_login()`, `is_captcha_page()`, `LoginResult`, `LoginBlockedError`, `ZoneData` | 异步 HTTP 登录、角色与区服解析，通过 HTTP 状态码及响应内容识别风控、人机验证。 |
 | `src/accounts/session.py` | `authenticate()`, `select_zone()`, `open_context()`, `initialize_player_context()`, `initialize_session_clock()` | 串联认证、区服选择、TCP 建连、服务端时钟同步与玩家初始化握手。 |
 | `src/accounts/manager.py` | `AccountSpec`, `AccountConnection`, `AccountManager`, `load_account_specs()` | 单账号独立连接生命周期管理（`connect`/`disconnect`/`probe_server`）与重试封装。 |
 
@@ -55,3 +54,4 @@
 - **协议严格一致性**：`src/protocol/` 与 `src/config.py` 精确对照游戏 H5 源码语义（特别是 `as3_compat`、`MsgSeq`、`encrypt`），任何改动必须验证二进制包字节级一致。
 - **C++ 扩展编译**：修改 `src/protocol/_amf3_native.cpp` 后需重新运行 `setup.py` 构建扩展，并保持与 `amf3.py` 纯 Python 回退实现行为一致。
 - **日志与敏感信息**：网络层异常和登录失败诊断（`diagnostic_dir`）可能包含 `sid`/`loginkey`，向外部暴露前必须经过 `Redactor` 脱敏。
+- 全局战斗收包跟踪启用后，将 JSONL 记录提交到 2,048 条的有界队列，由一个守护线程写入。队列满时丢弃新记录，并在正常退出时汇报累计值。正常退出会等待队列排空。默认 `logs` 目录不可写时，回退到系统临时目录下的 `aola_auto_tool/logs`。

@@ -41,7 +41,6 @@
 | :--- | :--- | :--- |
 | `src/game/items.py` | `get_item_count()` | 复用当前账号会话实时查询道具库存（不购买、不缓存）。 |
 | `src/game/pets/storage.py` | `find_storage_i()` | 宠物仓库查询与记录定位（复用已有会话）。 |
-| `src/game/pets/backpack.py` & `cards.py` | — | 背包出战亚比调整与亚比魂卡更换的公共操作占位模块（待具体协议确认后补全）。 |
 | `src/game/ocr/fast_ocr.py` & `ocr.py` | `Recognition`, `recognize()`, `recognize_bytes()` | 本地轻量数字/验证码特征提取与识别。 |
 
 ---

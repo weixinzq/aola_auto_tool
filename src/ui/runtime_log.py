@@ -57,7 +57,7 @@ def _select_log_path(log_directory: Path | None = None) -> Path:
     except OSError:
         if log_directory is not None:
             raise
-        fallback = Path(tempfile.gettempdir()) / "AolaLoader" / "logs"
+        fallback = Path(tempfile.gettempdir()) / "aola_auto_tool" / "logs"
         fallback.mkdir(parents=True, exist_ok=True)
         return fallback / f"runtime-{day}.log"
 

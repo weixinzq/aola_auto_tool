@@ -69,7 +69,7 @@
 
 | 架构域 | 覆盖的代码路径 | 对应子文档 | 核心职责摘要 |
 | :--- | :--- | :--- | :--- |
-| **接口层与前端** | `cli_main.py`, `backend_main.py`, `src/interfaces/`, `src/cli_jobs.py`, `src/app.py`, `src/ui/`, `frontend/` | [interfaces_frontend.md](./interfaces_frontend.md) | HTTP `/api/v1` 路由、SSE 推送、Pydantic Schema、CLI 命令、Vue 前端与日志诊断 |
+| **接口层与前端** | `cli_main.py`, `backend_main.py`, `src/interfaces/`, `src/ui/`, `frontend/` | [interfaces_frontend.md](./interfaces_frontend.md) | HTTP `/api/v1` 路由、SSE 推送、Pydantic Schema、CLI 命令、Vue 前端与日志诊断 |
 | **后台服务与编排** | `src/service/application.py`, `accounts.py`, `contracts.py`, `events.py`, `execution.py`, `execution_runner.py`, `instance_lock.py`, `migration.py`, `runtime.py`, `tasks.py` | [service_orchestration.md](./service_orchestration.md) | `Application` 装配、会话生命周期与账号互斥锁、任务状态机、步骤执行与事件分发 |
 | **出口池与多进程 Worker** | `src/service/egress.py`, `mihomo.py`, `mihomo_host.py`, `workers.py`, `worker_host.py`, `worker_process.py`, `worker_transport.py`, `src/network/proxy.py` | [workers_egress.md](./workers_egress.md) | IP 池名额调度（25/IP）、Mihomo 节点托管、子进程生命周期绑定与 Loopback RPC 协议 |
 | **存储与数据迁移** | `src/service/store.py`, `src/service/log_writer.py`, `src/service/migrations/` | [storage_persistence.md](./storage_persistence.md) | SQLite WAL、批量写入与日志留存、5 张核心表结构、Alembic 迁移链（`0001`–`0004`）与脱敏落库 |
@@ -98,3 +98,4 @@
 | 2026-11-26 | 将旧 API 测试迁移到当前 HTTP 和 CLI 契约。14 项 API 用例及另外 58 项并发、存储和 Worker 回归通过。 | [HTTP 与前端](./interfaces_frontend.md) |
 | 2026-11-26 | 拆分持久化控制与日志队列，增加锁错误重试和故障隔离，缓存出口配置，移出主循环的数据库调用，并解除日志轮询与 Worker 步骤的反压。80 项回归及 30 秒本机压测通过。 | [服务编排](./service_orchestration.md)、[存储](./storage_persistence.md)、[Worker 与出口](./workers_egress.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-05 | 新增脚本 SDK、模板和自动清理的回包订阅，脚本清单可提供参数 JSON Schema。 | [脚本](./scripting_game.md)、[网络](./network_protocol.md)、[服务编排](./service_orchestration.md)、[HTTP 与前端](./interfaces_frontend.md) |
+| 2026-12-05 | 清理退役的交互 CLI、登录外壳和宠物占位模块，收紧旧系统字段解码的异常处理，战斗收包日志改为后台有界写入。 | [网络](./network_protocol.md)、[脚本](./scripting_game.md)、[HTTP 与前端](./interfaces_frontend.md) |

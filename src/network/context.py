@@ -1,6 +1,7 @@
 """Shared application context and single-reader message distribution."""
 from __future__ import annotations
 
+import atexit
 import asyncio
 import json
 import logging
@@ -9,6 +10,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from queue import Full, Queue
 from typing import Callable
 
 from src.accounts.login import LoginResult, ZoneData
@@ -28,7 +30,10 @@ _INITIALIZATION_TRACE_COMMANDS = frozenset(
 )
 _battle_receive_log_path: Path | None = None
 _battle_receive_log_lock = threading.Lock()
+_battle_receive_log_queue: Queue[tuple[Path, str] | None] = Queue(maxsize=2048)
+_battle_receive_log_thread: threading.Thread | None = None
 _battle_receive_log_error_reported = False
+_battle_receive_log_dropped = 0
 _battle_receive_record_filter: Callable[[dict], dict] | None = None
 
 
@@ -51,60 +56,96 @@ def _battle_trace_json_default(value: object) -> object:
 def configure_battle_receive_logging(
     log_directory: Path | None = None, *, record_filter: Callable[[dict], dict] | None = None,
 ) -> Path:
-    """Create one flushed JSONL file for decoded battle receive messages."""
+    """Configure the background JSONL writer for decoded battle messages."""
     global _battle_receive_log_path
     global _battle_receive_record_filter
-    _battle_receive_record_filter = record_filter
-    if _battle_receive_log_path is not None:
-        return _battle_receive_log_path
+    global _battle_receive_log_thread
+    with _battle_receive_log_lock:
+        _battle_receive_record_filter = record_filter
+        if _battle_receive_log_path is not None:
+            return _battle_receive_log_path
 
-    directory = Path(log_directory) if log_directory is not None else PROJECT_ROOT / "logs"
-    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"aola-recv-{stamp}.jsonl"
-        path.touch(exist_ok=True)
-    except OSError:
-        if log_directory is not None:
-            raise
-        directory = Path(tempfile.gettempdir()) / "AolaLoader" / "logs"
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"aola-recv-{stamp}.jsonl"
-        path.touch(exist_ok=True)
-    _battle_receive_log_path = path
-    return path
+        directory = Path(log_directory) if log_directory is not None else PROJECT_ROOT / "logs"
+        stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / f"aola-recv-{stamp}.jsonl"
+            path.touch(exist_ok=True)
+        except OSError:
+            if log_directory is not None:
+                raise
+            directory = Path(tempfile.gettempdir()) / "aola_auto_tool" / "logs"
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / f"aola-recv-{stamp}.jsonl"
+            path.touch(exist_ok=True)
+        if _battle_receive_log_thread is None:
+            _battle_receive_log_thread = threading.Thread(
+                target=_write_battle_receive_traces, name="battle-receive-log", daemon=True,
+            )
+            _battle_receive_log_thread.start()
+            atexit.register(_stop_battle_receive_writer)
+        _battle_receive_log_path = path
+        return path
+
+
+def _write_battle_receive_traces() -> None:
+    global _battle_receive_log_error_reported
+    while True:
+        entry = _battle_receive_log_queue.get()
+        try:
+            if entry is None:
+                return
+            path, line = entry
+            with path.open("a", encoding="utf-8", newline="\n") as stream:
+                stream.write(line + "\n")
+            _battle_receive_log_error_reported = False
+        except (OSError, UnicodeError):
+            if not _battle_receive_log_error_reported:
+                _battle_receive_log_error_reported = True
+                logger.exception("无法写入战斗接收日志")
+        finally:
+            _battle_receive_log_queue.task_done()
+
+
+def _stop_battle_receive_writer() -> None:
+    global _battle_receive_log_thread
+    with _battle_receive_log_lock:
+        thread, _battle_receive_log_thread = _battle_receive_log_thread, None
+    if thread is not None:
+        _battle_receive_log_queue.put(None)
+        thread.join()
+        if _battle_receive_log_dropped:
+            logger.warning("战斗接收日志队列已满，累计丢弃 %d 条", _battle_receive_log_dropped)
 
 
 def _append_battle_receive_trace(message: dict) -> None:
-    global _battle_receive_log_error_reported
+    global _battle_receive_log_dropped
     path = _battle_receive_log_path
     if path is None:
         return
-    try:
-        now = datetime.now().astimezone()
-        record = {
-            "timeUtc": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-            "timeLocal": now.isoformat(),
-            "direction": "接收",
-            "decoded": True,
-            "type": 1,
-            "cmd": message.get("_cmd"),
-            "param": message,
-        }
-        line = json.dumps(
-            _battle_receive_record_filter(record) if _battle_receive_record_filter else record,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            default=_battle_trace_json_default,
-        )
-        with _battle_receive_log_lock:
-            with path.open("a", encoding="utf-8", newline="\n") as stream:
-                stream.write(line + "\n")
-        _battle_receive_log_error_reported = False
-    except OSError:
-        if not _battle_receive_log_error_reported:
-            _battle_receive_log_error_reported = True
-            logger.exception("无法写入战斗接收日志")
+    now = datetime.now().astimezone()
+    record = {
+        "timeUtc": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "timeLocal": now.isoformat(),
+        "direction": "接收",
+        "decoded": True,
+        "type": 1,
+        "cmd": message.get("_cmd"),
+        "param": message,
+    }
+    record_filter = _battle_receive_record_filter
+    line = json.dumps(
+        record_filter(record) if record_filter else record,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=_battle_trace_json_default,
+    )
+    with _battle_receive_log_lock:
+        if _battle_receive_log_thread is not None:
+            try:
+                _battle_receive_log_queue.put_nowait((path, line))
+            except Full:
+                _battle_receive_log_dropped += 1
 
 
 class MessageSubscription:

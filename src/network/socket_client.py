@@ -534,8 +534,9 @@ class GameSocket:
                 p -= 1
                 break
             try:
-                name = data[p:p + name_bytes].decode('utf-8', errors='replace')
-            except:
+                name = data[p:p + name_bytes].decode('utf-8')
+            except (UnicodeDecodeError, ValueError):
+                p = field_start
                 break
             p += name_len // 2
             if name and name.isprintable() and len(name) > 0:

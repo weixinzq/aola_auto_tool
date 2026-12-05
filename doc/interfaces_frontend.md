@@ -1,7 +1,7 @@
 # 接口层与前端界面 (`interfaces_frontend.md`)
 
 > **隶属主文档**：[main.md](./main.md)  
-> **覆盖路径**：`cli_main.py`, `backend_main.py`, `src/interfaces/`, `src/cli_jobs.py`, `src/app.py`, `src/ui/`, `frontend/`
+> **覆盖路径**：`cli_main.py`, `backend_main.py`, `src/interfaces/`, `src/ui/`, `frontend/`
 
 ---
 
@@ -20,9 +20,7 @@
 | `src/interfaces/http.py` | FastAPI 应用工厂 `create_app()`：生命周期 `lifespan`、同源校验 `check_origin`、异常处理、全部 `/api/v1` 路由、SSE `/api/v1/events` 与前端静态文件托管。 |
 | `src/interfaces/schemas.py` | 公开响应模型（OpenAPI 与前端 `api.generated.ts` 的类型来源），包含 `AccountRecord`、`SessionRecord`、`EgressGroupRecord`、`TaskRecord`、`TaskSummary`、`TaskResults`、`LogEntry` 等。 |
 | `src/interfaces/cli.py` | 基于 Typer 的 CLI 客户端；`serve` 启动 `uvicorn(..., workers=1)`，其余命令（`accounts` 等）通过 HTTP 调用运行中的后台服务。 |
-| `src/cli_jobs.py` | Linux CLI 侧配置化任务与私有 Mihomo 进程监管工具（`status`/`stop` 等）。 |
-| `src/app.py` | 传统交互式控制台菜单编排（保留的控制台入口能力）。 |
-| `src/ui/runtime_log.py` | 后端与 CLI 共用的持久化运行诊断日志（`configure_runtime_logging`、`LoggerStream`）。 |
+| `src/ui/runtime_log.py` | 持久化运行诊断日志（`configure_runtime_logging`、`LoggerStream`），临时目录下的回退路径为 `aola_auto_tool/logs`。 |
 | `frontend/src/` | Vue 3 + TypeScript + Vite 前端项目，构建产物输出至 `frontend/dist`，由 FastAPI 直接托管。 |
 | `tests/test_api_cli.py` | 通过 FastAPI 测试客户端和本机回环 CLI 验证公开接口，使用临时 SQLite、模拟会话和模拟出口。 |
 

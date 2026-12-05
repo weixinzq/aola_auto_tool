@@ -16,7 +16,6 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["httpx>=0.28,<1"]
-legacy = ["playwright>=1.40", "aiohttp-socks>=0.10", "python-socks[asyncio]>=2.4.3"]
 
 [project.scripts]
 aola = "src.interfaces.cli:main"

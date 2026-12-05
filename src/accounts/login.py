@@ -17,8 +17,14 @@ from typing import Optional
 import aiohttp
 from aiohttp_socks import ProxyConnectionError, ProxyError, ProxyTimeoutError
 
-from src.accounts.browser_login import is_captcha_page
 from src.config import PROJECT_ROOT, load_user_config, default_config
+
+
+def is_captcha_page(text: str) -> bool:
+    """Recognize a login challenge response from its content."""
+    text = text.lower()
+    return any(marker in text for marker in ("tcaptcha.js", "tencentcaptcha", "/wafcaptcha"))
+
 
 @dataclass
 class ServerEndpoint:
