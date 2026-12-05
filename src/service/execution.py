@@ -5,6 +5,7 @@ import json
 
 from src.messaging.dispatcher import validate_messages
 from src.messaging.parser import SendMessage, parse_pipe_separated_messages, parse_send_message
+from src.network.context import MessagePredicate
 from src.scripting.composer import MessageBatchStep, ScriptStep
 from src.scripting.loader import discover_scripts, script_module_names, _load_script
 from src.service.contracts import MessageSpec, ServiceError
@@ -87,6 +88,20 @@ class ScriptContext:
     async def wait_for_player_initialization(self):
         await self._context.wait_for_player_initialization()
 
+    async def request_xt(
+        self,
+        ext_id: int,
+        cmd: str,
+        param: dict | None = None,
+        *,
+        predicate: MessagePredicate | None = None,
+        timeout: float = 30.0,
+        max_queue_size: int = 100,
+    ) -> dict:
+        return await self._context.request_xt(
+            ext_id, cmd, param, predicate=predicate, timeout=timeout, max_queue_size=max_queue_size,
+        )
+
     async def enter_room(self, room_name, timeout=15.0):
         await self._context.enter_room(room_name, timeout)
 
@@ -138,8 +153,8 @@ class ScriptRegistry:
                 self._load(key)
             except ServiceError:
                 continue
-        return [{"script_id": key, "name": self._scripts[key].name,
-                 "description": self._scripts[key].description} for key in sorted(self._scripts)]
+        return [{"script_id": key, "name": script.name, "description": script.description,
+                 "params_schema": script.params_schema} for key, script in sorted(self._scripts.items())]
 
     def _load(self, key):
         if key not in self._scripts and key in self._modules:

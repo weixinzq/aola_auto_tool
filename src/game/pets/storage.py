@@ -12,8 +12,7 @@ async def find_storage_i(context, r: int, *, keyword: str = "5856") -> int:
         raise ValueError("参数 keyword 必须是文本，例如 {\"keyword\": \"5856\"}")
 
     await context.wait_for_player_initialization()
-    subscription = context.messages.subscribe()
-    try:
+    with context.messages.subscribe() as subscription:
         await context.socket.send_xt_message(
             13, "1226", {
                 "label": [-1, -1, -1],
@@ -34,8 +33,6 @@ async def find_storage_i(context, r: int, *, keyword: str = "5856") -> int:
             lambda message: str(message.get("_cmd")) == "1226",
             timeout=RESPONSE_TIMEOUT_SECONDS,
         )
-    finally:
-        subscription.close()
 
     for entry in response["storageList"]:
         if entry["r"] == r:

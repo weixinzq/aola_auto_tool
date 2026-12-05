@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from src.config import PROJECT_ROOT
-from src.network.context import AppContext
+from src.scripting import AppContext
 
 SCRIPT_NAME = "段位信息查询"
 SCRIPT_DESCRIPTION = "查询当前账号各赛季段位、星数和战绩并输出日志"
@@ -38,8 +38,7 @@ def parse_rank(star_num: int) -> tuple[str, int]:
 
 async def run(context: AppContext) -> None:
     await context.wait_for_player_initialization()
-    subscription = context.messages.subscribe()
-    try:
+    with context.messages.subscribe() as subscription:
         await context.socket.send_xt_message(
             12, "71_29", {"vUId": int(context.user_id)}
         )
@@ -47,8 +46,6 @@ async def run(context: AppContext) -> None:
             lambda message: message.get("_cmd") == "71_29",
             timeout=RESPONSE_TIMEOUT_SECONDS,
         )
-    finally:
-        subscription.close()
 
     if response.get("r") != 1:
         raise RuntimeError("段位查询失败")

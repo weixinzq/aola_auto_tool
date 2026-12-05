@@ -1,8 +1,17 @@
 """Query one item's current quantity using frontend script parameters."""
+from pydantic import BaseModel, Field
+
 from src.game.items import get_item_count
 
 SCRIPT_NAME = "道具数量查询"
 SCRIPT_DESCRIPTION = "参数 item_id,"
+
+
+class ItemCountParams(BaseModel):
+    item_id: int = Field(gt=0, strict=True)
+
+
+PARAMS_MODEL = ItemCountParams
 
 
 async def run(context) -> None:

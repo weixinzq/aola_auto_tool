@@ -89,6 +89,7 @@ class ScriptRecord(BaseModel):
     script_id: str
     name: str
     description: str
+    params_schema: dict[str, Any] | None = None
 
 
 class MessagesValidation(BaseModel):

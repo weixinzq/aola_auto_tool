@@ -38,7 +38,7 @@
 | **出口分组** | `/egress-groups`, `/egress-groups/{id}` | GET/POST/PUT/DELETE | 出口分组管理 |
 | **出口运行态** | `/egress-groups/runtime`, `/egress-groups/rules`, `/egress-groups/{id}/probe` | GET/POST | Mihomo 状态、Clash 规则导出、出口公网 IP 探测 |
 | **会话控制** | `/sessions`, `/sessions/{connect,reconnect,disconnect}` | GET/POST | 查询在线会话、提交会话变更任务（202） |
-| **报文与脚本** | `/messages/parse`, `/messages/validate`, `/scripts` | POST/GET | `#send` 报文解析预检、可用脚本清单 |
+| **报文与脚本** | `/messages/parse`, `/messages/validate`, `/scripts` | POST/GET | `#send` 报文解析预检、可用脚本清单及可选的 `params_schema` |
 | **任务与探测** | `/tasks`, `/tasks/validate`, `/tasks/{id}`, `/tasks/{id}/cancel`, `/tasks/{id}/results`, `/tasks/{id}/logs` | GET/POST/DELETE | 任务预检、提交（202）、查询、取消、结果与日志拉取 |
 | **服务器探测** | `/server-probes/validate`, `/server-probes` | POST | 服务器可用性与错峰登录探测 |
 | **实时事件** | `/events` | GET (SSE) | 全局流接收状态事件，`task_id` 流接收匹配任务的状态和日志，15 秒心跳保活 |
@@ -65,6 +65,7 @@
 - 任务详情 SSE 将已提交的日志批次合并为一次传输，每条日志仍有独立的 `data:` 帧和 `event: "log"` 字段。客户端可继续使用原有事件解析与 `after` 分页游标。
 - 活动任务日志分页直接返回已提交记录，通常在 200 ms 批处理窗口内可查。日志查询和 JSON 响应在线程池完成，终态查询等待已入队日志提交。
 - 会话连接、重连和断开请求的 `concurrency` 上限为 500，实际同时连接数仍受运行时登录名额与出口容量限制。
+- `GET /api/v1/scripts` 的每项记录保留 `script_id`、`name` 和 `description`。脚本声明 `PARAMS_MODEL` 时，`params_schema` 返回对应 JSON Schema，否则为 `null`。
 - **前后端契约同步**：修改 `src/interfaces/schemas.py` 或 `src/service/contracts.py` 后，需同步检查并更新 `frontend/src/api.generated.ts` 及对应组件。
 - 在项目根目录运行 `python -m unittest tests.test_api_cli -v`。测试覆盖携带 `Origin` 的写请求、账号脱敏、池化会话与出口排队、任务列表与详情、日志分页、SSE 断开后的任务状态及 CLI 错误响应。
 - 与并发改造前的提交 `b84201c` 对照，26 个 OpenAPI 路径及其请求和响应定义一致。唯一的规范差异是 `SessionInput.concurrency` 上限由 100 调整到 500。

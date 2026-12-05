@@ -26,6 +26,7 @@
 | `src/service/tasks.py` | `TaskService`, `_Run` | 任务预检 `validate()`、提交 `submit()`、并发调度 `_run()`、取消 `cancel()`、清理 `_finish()` 与 `0.2s` 状态防抖刷盘 `_publish()`。 |
 | `src/service/events.py` | `EventHub`, `utc_now` | 为每个订阅者维护默认 1,024 项的队列，在入队前按任务和日志订阅范围筛选。日志可按批入队，队满时先拒绝新日志。 |
 | `src/service/execution.py` | `MessageService`, `ScriptRegistry`, `ScriptContext`, `ScriptSocket`, `ScriptMessages` | `#send` 报文纯预检与已注册脚本能力封装，为脚本提供隔离的安全上下文。 |
+| `src/service/execution.py` | `ScriptRegistry.list()`, `ScriptContext.request_xt()` | 脚本清单带可选的参数 JSON Schema，脚本上下文透传单次请求与回包订阅能力。 |
 | `src/service/execution_runner.py` | `run_execution()` | 统一的执行与网络写入审计路径，兼容进程内会话与隔离 Worker 会话。 |
 | `src/service/instance_lock.py` | `InstanceLock` | 基于 `data/service/service.lock` 的进程互斥锁，防止双实例同时读写同一目录。 |
 | `src/service/migration.py` | `convert_legacy_job()` | 一次性转换旧版任务配置文件（不修改源文件）。 |

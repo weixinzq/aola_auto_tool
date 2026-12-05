@@ -11,15 +11,12 @@ async def get_item_count(context, item_id: int) -> int:
 
     await context.wait_for_player_initialization()
     context.assert_automation_allowed()
-    subscription = context.messages.subscribe()
-    try:
+    with context.messages.subscribe() as subscription:
         await context.socket.send_xt_message(21, "14_2", {})
         response = await subscription.wait_for(
             lambda message: message.get("_cmd") == "14_2",
             timeout=RESPONSE_TIMEOUT_SECONDS,
         )
-    finally:
-        subscription.close()
 
     if response.get("msg"):
         raise RuntimeError(f"道具查询失败：{response['msg']}")

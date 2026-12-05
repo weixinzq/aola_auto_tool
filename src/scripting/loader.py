@@ -8,6 +8,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Awaitable, Callable
 
+from pydantic import BaseModel
+
 from src.config import RESOURCE_ROOT
 from src.messaging.dispatcher import SendResult
 from src.network.context import AppContext
@@ -28,6 +30,7 @@ class InteractionScript:
     name: str
     description: str
     run: ScriptRunner
+    params_schema: dict | None = None
 
 
 def _load_script(module_name: str) -> InteractionScript:
@@ -35,11 +38,14 @@ def _load_script(module_name: str) -> InteractionScript:
     runner = getattr(module, "run", None)
     if runner is None or not inspect.iscoroutinefunction(runner):
         raise TypeError(f"{module_name} 必须提供 async run(context)")
+    model = getattr(module, "PARAMS_MODEL", None)
+    params_schema = model.model_json_schema() if inspect.isclass(model) and issubclass(model, BaseModel) else None
     return InteractionScript(
         module_name=module_name,
         name=str(getattr(module, "SCRIPT_NAME", module_name.rsplit(".", 1)[-1])),
         description=str(getattr(module, "SCRIPT_DESCRIPTION", "")),
         run=runner,
+        params_schema=params_schema,
     )
 
 

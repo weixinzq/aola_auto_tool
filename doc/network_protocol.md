@@ -26,6 +26,7 @@
 | :--- | :--- | :--- |
 | `src/network/socket_client.py` | `GameSocket`, `login_and_connect()` | 异步 TCP 长连接与二进制协议帧收发（上行：`[4B长度][4B序号][XOR加密包体]`；下行：`[4B长度][1B类型][消息体]`），使用 `_send_lock` 保证发包有序。 |
 | `src/network/context.py` | `AppContext`, `MessageRouter`, `MessageSubscription`, `SessionClock` | 单读者（Single-Reader）消息分发中心，将下行包按命令/条件路由至多个异步订阅者，并维护断线观察者与战斗收包日志开关。 |
+| `src/network/context.py` | `AppContext.request_xt()` | 先订阅再发送请求，默认等待 `_cmd` 与请求命令相同的首条回包，自定义谓词可匹配其他回包。默认等待 30 秒，订阅队列上限为 100 条。 |
 | `src/network/server_probe.py` | `probe_server()`, `transport_result()` | 一次性 Flash/H5 服务器可用性与错峰登录探测，仅在选定出口的 Worker 内执行。 |
 | `src/network/proxy.py` | `process_proxy()`, `proxy_connector()`, `proxy_socket()` | 显式 SOCKS5 代理路由，供登录 HTTP 与游戏 TCP 共用。 |
 

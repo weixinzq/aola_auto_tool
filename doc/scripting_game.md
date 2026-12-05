@@ -15,6 +15,7 @@
 
 | 文件路径 | 核心类/函数 | 职责说明 |
 | :--- | :--- | :--- |
+| `src/scripting/__init__.py` | `AppContext`, `MessageSubscription`, `SendMessage`, `SendResult`, `MessageBatchStep`, `ScriptStep`, `InteractionScript`, `ScriptExecutionError`, `execute_steps()`, `execute_combination()` | 脚本 SDK 入口，集中导出公共契约。 |
 | `src/scripting/loader.py` | `InteractionScript`, `discover_scripts()`, `script_module_names()` | 自动发现并校验 `scripts/` 目录下的可选交互脚本及其元数据/参数定义。 |
 | `src/scripting/composer.py` | `MessageBatchStep`, `ScriptStep`, `execute_steps()`, `execute_combination()` | 将通用 `#send` 报文批次与专用交互脚本按顺序编排执行，支持重复次数、间隔与跳过统计。 |
 | `src/scripting/isolation.py` | `call_in_process()` | 在一次性子进程中限时调用同步第三方函数（如 OCR 推理），防止阻塞主事件循环或崩溃污染 Worker。 |
@@ -51,8 +52,8 @@
 | :--- | :--- | :--- |
 | `scripts/auto_arena.py` | `run()` | 竞技场自动匹配与校验，支持自动战斗或逃跑策略。 |
 | `scripts/auto_hatch.py` | `run()` | 自动更新孵化状态、查询并收取孵化产物。 |
-| `scripts/item_count.py` | `run()` | 根据前端传入参数查询指定道具当前数量。 |
-| `scripts/mt250816.py` | `run()`, `keep_mt250816_best()` | 活动 `MT250816` 自动化：解析关卡分数并保留最高分结果。 |
+| `scripts/item_count.py` | `run()`, `PARAMS_MODEL` | 查询道具数量，`item_id` 为正整数。 |
+| `scripts/mt250816.py` | `run()`, `keep_mt250816_best()`, `PARAMS_MODEL` | 活动 `MT250816` 分数选择，`stage` 为 1～4 的整数。 |
 | `scripts/rank_info.py` | `run()`, `parse_rank()` | 查询账号排位赛季信息并输出当前展示段位。 |
 
 ---
@@ -61,4 +62,7 @@
 
 - **会话复用原则**：`src/game/` 与 `scripts/` 中的业务操作严禁自行新建连接，必须复用调用方传入的 `ScriptContext` / 会话上下文。
 - **日志克制原则**：高频战斗或轮询脚本应尽量通过 `key_logs.py` 控制跨进程日志频率，避免在高并发在线场景下产生日志风暴。
-- **新增脚本规范**：在 `scripts/` 新增脚本后，确保遵循 `loader.py` 的元数据与 `run()` 签名约定，并同步更新本子文档第 4 节的「内置专用脚本清单」与 [main.md](./main.md) 变更日志。
+- 新增脚本可复制 `scripts/_template.py` 并改为普通文件名。发现器会跳过以下划线开头的文件。公共契约可从 `src.scripting` 导入。
+- 脚本可选声明 `PARAMS_MODEL` 为 Pydantic `BaseModel` 子类。发现器将 JSON Schema 保存到 `InteractionScript.params_schema`，供脚本清单展示。执行时仍由脚本读取 `context.params` 并按原有规则检查参数。
+- 单次请求可用 `context.request_xt(...)` 等待符合条件的回包。自行处理多步或多条回包时，用 `with context.messages.subscribe() as subscription` 在离开代码块时关闭订阅。
+- 更新脚本后，同步维护本子文档第 4 节的内置脚本清单及 [main.md](./main.md) 变更日志。

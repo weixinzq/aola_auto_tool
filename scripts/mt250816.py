@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 
+from pydantic import BaseModel, Field
+
 from src.messaging.dispatcher import DEFAULT_MESSAGE_DELAY, end_previous_battle
 
 SCRIPT_NAME = "四象"
@@ -13,20 +15,24 @@ PANEL_COMMAND = "MT250816_panel"
 PANEL_TIMEOUT_SECONDS = 30.0
 
 
+class Mt250816Params(BaseModel):
+    stage: int = Field(ge=1, le=4, strict=True)
+
+
+PARAMS_MODEL = Mt250816Params
+
+
 async def run(context) -> None:
     stage = context.params.get("stage")
     if type(stage) is not int or not 1 <= stage <= 4:
         raise ValueError("stage 必须是 1～4 的整数（关卡编号）")
 
-    subscription = context.messages.subscribe()
-    try:
+    with context.messages.subscribe() as subscription:
         await context.socket.send_xt_message(EXT_ID, PANEL_COMMAND, {})
         panel = await subscription.wait_for(
             lambda message: message.get("_cmd") == PANEL_COMMAND,
             timeout=PANEL_TIMEOUT_SECONDS,
         )
-    finally:
-        subscription.close()
 
     historical_best, current, keep_type = await keep_mt250816_best(
         context, panel, index=stage - 1

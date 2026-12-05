@@ -113,6 +113,12 @@ class MessageSubscription:
         self._queue = queue
         self._closed = False
 
+    def __enter__(self) -> MessageSubscription:
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
+
     async def wait_for(
         self, predicate: MessagePredicate, timeout: float | None = None
     ) -> dict:
@@ -349,6 +355,24 @@ class AppContext:
     @property
     def user_id(self) -> str:
         return self.login_result.user_id
+
+    async def request_xt(
+        self,
+        ext_id: int,
+        cmd: str,
+        param: dict | None = None,
+        *,
+        predicate: MessagePredicate | None = None,
+        timeout: float = 30.0,
+        max_queue_size: int = 100,
+    ) -> dict:
+        """Subscribe before sending and return the first matching reply."""
+        def matches_command(message: dict) -> bool:
+            return message.get("_cmd") == cmd
+
+        with self.messages.subscribe(max_queue_size=max_queue_size) as sub:
+            await self.socket.send_xt_message(ext_id, cmd, param or {})
+            return await sub.wait_for(predicate or matches_command, timeout=timeout)
 
     def log(self, message: object) -> None:
         """Emit one user-facing script message when a UI logger is attached."""

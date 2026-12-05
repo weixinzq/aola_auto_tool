@@ -166,6 +166,17 @@ class APIContractTests(unittest.TestCase):
         self.assertNotIn("password", response.json())
         return response.json()["account_id"]
 
+    def test_scripts_include_optional_parameter_schemas(self):
+        response = self.client.get("/api/v1/scripts")
+        self.assertEqual(response.status_code, 200)
+        scripts = {record["script_id"]: record for record in response.json()}
+        self.assertNotIn("_template", scripts)
+        self.assertEqual(scripts["rank_info"]["name"], "段位信息查询")
+        self.assertIsNone(scripts["rank_info"]["params_schema"])
+        self.assertEqual(scripts["item_count"]["params_schema"]["required"], ["item_id"])
+        stage = scripts["mt250816"]["params_schema"]["properties"]["stage"]
+        self.assertEqual((stage["minimum"], stage["maximum"]), (1, 4))
+
     def test_validation_and_account_responses_never_echo_passwords(self):
         secret = "do-not-reflect-password"
         value = account_payload()
