@@ -59,7 +59,7 @@
 - **控制面与数据面物理隔离**：每个出口分组（`egress_group`）运行独立 `WorkerHost` 子进程，避免单进程 GIL 争用，实现代理路由与故障域隔离。
 - **单进程权威状态**：运行态会话（`_Session`）与账号独占锁（`_claims`）仅存于控制面内存，不落库；持久化配置、任务结果与日志存入本地 SQLite（`data/service/service.sqlite3`）。
 - **纯异步网络 + 协议加速**：登录（`aiohttp` + `aiohttp_socks`）与游戏 Socket（`asyncio`）均为异步 I/O，AMF3 编解码内置 C++ 扩展（`_amf3_native.cpp`）。
-- **凭据全程脱敏**：`Redactor` 与 `Store.redact` 在日志、错误与任务快照输出前屏蔽密码、账号、MD5、`sid`、`token` 等敏感信息。
+- **凭据加密与脱敏**：新增或更新的账号密码加密落库。`Redactor` 与 `Store.redact` 在日志、错误与任务快照输出前屏蔽密码、账号、MD5、`sid`、`token` 等敏感信息。
 
 ---
 
@@ -72,7 +72,7 @@
 | **接口层与前端** | `cli_main.py`, `backend_main.py`, `src/interfaces/`, `src/ui/`, `frontend/` | [interfaces_frontend.md](./interfaces_frontend.md) | HTTP `/api/v1` 路由、SSE 推送、Pydantic Schema、CLI 命令、Vue 前端与日志诊断 |
 | **后台服务与编排** | `src/service/application.py`, `accounts.py`, `contracts.py`, `events.py`, `execution.py`, `execution_runner.py`, `instance_lock.py`, `migration.py`, `runtime.py`, `tasks.py` | [service_orchestration.md](./service_orchestration.md) | `Application` 装配、会话生命周期与账号互斥锁、任务状态机、步骤执行与事件分发 |
 | **出口池与多进程 Worker** | `src/service/egress.py`, `mihomo.py`, `mihomo_host.py`, `workers.py`, `worker_host.py`, `worker_process.py`, `worker_transport.py`, `src/network/proxy.py` | [workers_egress.md](./workers_egress.md) | IP 池名额调度（25/IP）、Mihomo 节点托管、子进程生命周期绑定与 Loopback RPC 协议 |
-| **存储与数据迁移** | `src/service/store.py`, `src/service/log_writer.py`, `src/service/migrations/` | [storage_persistence.md](./storage_persistence.md) | SQLite WAL、批量写入与日志留存、5 张核心表结构、Alembic 迁移链（`0001`–`0004`）与脱敏落库 |
+| **存储与数据迁移** | `src/service/store.py`, `src/service/secrets.py`, `src/service/log_writer.py`, `src/service/migrations/` | [storage_persistence.md](./storage_persistence.md) | SQLite WAL、凭据加密、批量写入与日志留存、Alembic 迁移链（`0001`–`0004`）与脱敏落库 |
 | **账号、网络与协议** | `src/accounts/`, `src/network/`, `src/protocol/`, `src/messaging/`, `src/config.py` | [network_protocol.md](./network_protocol.md) | HTTP 登录与风控识别、TCP `GameSocket`、`MessageRouter`、AMF3/XOR 协议、`#send` 分发与服务器探测 |
 | **脚本引擎与游戏业务** | `src/scripting/`, `src/game/`, `scripts/` | [scripting_game.md](./scripting_game.md) | 脚本动态发现、步骤组合执行、战斗状态机、道具/宠物/OCR 能力及内置专用脚本 |
 
@@ -81,6 +81,7 @@
 ## 4. 关键运行约束与并发验收
 
 - 控制面由 `cli_main.py serve` 以 `uvicorn(..., workers=1)` 启动，`InstanceLock` 保证同一数据目录只有一个服务实例。
+- `serve` 绑定非回环地址时要求 `--api-token` 或 `AOLA_API_TOKEN`，`/api/v1/health` 可直接探活。
 - 每个出口 IP 最多承载 25 个在线会话。全局登录信号量默认为 20，连接握手完成便释放该名额。HTTP 单次会话操作允许指定最高 500 的并发度。
 - SQLite 单写线程优先处理任务快照与步骤，日志走独立有界队列。控制指令在当前事务结束后取得优先权。单批锁错误按限次退避重试，最终失败只影响该批。
 - 出口调度使用配置缓存，提交与预检批量读取账号。活动日志轮询读取已落盘的数据，任务详情 SSE 继续推送每批提交的日志。
@@ -99,3 +100,4 @@
 | 2026-11-26 | 拆分持久化控制与日志队列，增加锁错误重试和故障隔离，缓存出口配置，移出主循环的数据库调用，并解除日志轮询与 Worker 步骤的反压。80 项回归及 30 秒本机压测通过。 | [服务编排](./service_orchestration.md)、[存储](./storage_persistence.md)、[Worker 与出口](./workers_egress.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-05 | 新增脚本 SDK、模板和自动清理的回包订阅，脚本清单可提供参数 JSON Schema。 | [脚本](./scripting_game.md)、[网络](./network_protocol.md)、[服务编排](./service_orchestration.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-05 | 清理退役的交互 CLI、登录外壳和宠物占位模块，收紧旧系统字段解码的异常处理，战斗收包日志改为后台有界写入。 | [网络](./network_protocol.md)、[脚本](./scripting_game.md)、[HTTP 与前端](./interfaces_frontend.md) |
+| 2026-12-05 | 账号密码新增静态加密及历史明文兼容读取，HTTP 控制面支持 Bearer 鉴权，CLI 拒绝无 token 的非回环绑定。 | [存储](./storage_persistence.md)、[HTTP 与前端](./interfaces_frontend.md) |

@@ -13,6 +13,7 @@ from sqlalchemy import Column, Integer, JSON, MetaData, String, Table, create_en
 from src.service.contracts import ServiceError
 from src.service.events import utc_now
 from src.service.runtime import Redactor
+from src.service.secrets import SecretBox
 
 
 metadata = MetaData()
@@ -38,6 +39,7 @@ class Store:
         if os.name != "nt":
             self.directory.chmod(0o700)
         self._redactor = Redactor(None)
+        self._secrets = SecretBox(self.directory)
         db = self.directory / "service.sqlite3"
         self.engine = create_engine("sqlite:///" + db.as_posix(), connect_args={"check_same_thread": False})
 
@@ -56,8 +58,12 @@ class Store:
             command.upgrade(config, "head")
         if os.name != "nt":
             db.chmod(0o600)
-        for row in self.list_accounts(private=True):
-            self._remember(row)
+        try:
+            for row in self.list_accounts(private=True):
+                self._remember(row)
+        except Exception:
+            self.engine.dispose()
+            raise
 
     def _remember(self, account):
         self.add_secret(account.get("password"))
@@ -86,12 +92,19 @@ class Store:
             return self._redactor.clean(value, replacement="<redacted>")
         return value
 
-    @staticmethod
-    def _account(row, private):
+    def _account(self, row, private):
         result = {"account_id": row["account_id"], **deepcopy(row["config"])}
-        if not private:
+        if private:
+            if isinstance(result.get("password"), str):
+                result["password"] = self._secrets.decrypt(result["password"])
+        else:
             result.pop("password", None)
         return result
+
+    def _encrypt_account_config(self, config):
+        if config.get("password") is not None:
+            return {**config, "password": self._secrets.encrypt(config["password"])}
+        return config
 
     def list_accounts(self, private=False):
         with self.engine.connect() as connection:
@@ -115,15 +128,17 @@ class Store:
 
     def create_account(self, config):
         account_id = uuid4().hex
+        encrypted = self._encrypt_account_config(config)
         with self.engine.begin() as connection:
-            connection.execute(accounts.insert().values(account_id=account_id, config=config))
+            connection.execute(accounts.insert().values(account_id=account_id, config=encrypted))
         self._remember(config)
         return self.get_account(account_id)
 
     def update_account(self, account_id, config):
         self.get_account(account_id)
+        encrypted = self._encrypt_account_config(config)
         with self.engine.begin() as connection:
-            connection.execute(accounts.update().where(accounts.c.account_id == account_id).values(config=config))
+            connection.execute(accounts.update().where(accounts.c.account_id == account_id).values(config=encrypted))
         self._remember(config)
         return self.get_account(account_id)
 

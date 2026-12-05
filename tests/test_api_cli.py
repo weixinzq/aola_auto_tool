@@ -23,6 +23,7 @@ import uvicorn
 from src.interfaces.cli import app as cli
 from src.interfaces.http import SessionInput, _same_origin, create_app
 from src.service.application import Application
+from src.service.store import accounts
 
 
 class SimulatedConnection:
@@ -141,6 +142,19 @@ class AdapterInvariantTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 2)
         self.assertIn("Cannot read message file", result.output)
 
+    def test_serve_requires_a_token_for_non_loopback_hosts(self):
+        command = ["serve", "--host", "0.0.0.0"]
+        with patch("uvicorn.run") as run:
+            rejected = CliRunner().invoke(cli, command, env={"AOLA_API_TOKEN": ""})
+            self.assertEqual(rejected.exit_code, 2, rejected.output)
+            self.assertIn("--api-token", rejected.output)
+            run.assert_not_called()
+        with patch("src.interfaces.http.create_app") as factory, patch("uvicorn.run") as run:
+            accepted = CliRunner().invoke(cli, command, env={"AOLA_API_TOKEN": "server-test-token"})
+            self.assertEqual(accepted.exit_code, 0, accepted.output)
+            self.assertEqual(factory.call_args.kwargs["api_token"], "server-test-token")
+            self.assertFalse(run.call_args.kwargs["access_log"])
+
     def test_account_creation_requires_an_explicit_stable_label(self):
         result = CliRunner().invoke(cli, ["accounts", "create", "--account", "sample-login",
                                          "--password", "local-test-password"])
@@ -176,6 +190,20 @@ class APIContractTests(unittest.TestCase):
         self.assertEqual(scripts["item_count"]["params_schema"]["required"], ["item_id"])
         stage = scripts["mt250816"]["params_schema"]["properties"]["stage"]
         self.assertEqual((stage["minimum"], stage["maximum"]), (1, 4))
+
+    def test_batch_import_encrypts_every_password(self):
+        config = {"accounts": [account_payload("import-a"), account_payload("import-b")]}
+        response = self.client.post("/api/v1/accounts/import", json={"config": config})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["imported"], 2)
+        self.assertNotIn("offline-test-secret", response.text)
+        with self.application.store.engine.connect() as connection:
+            stored = connection.execute(accounts.select()).mappings().all()
+        self.assertEqual(len(stored), 2)
+        for row in stored:
+            self.assertTrue(row["config"]["password"].startswith("enc:v1:"))
+            self.assertEqual(self.application.store.get_account(row["account_id"], private=True)["password"],
+                             "offline-test-secret")
 
     def test_validation_and_account_responses_never_echo_passwords(self):
         secret = "do-not-reflect-password"
@@ -331,7 +359,9 @@ class APIContractTests(unittest.TestCase):
             "application/json"]["schema"]["$ref"], "#/components/schemas/TaskRecord")
         self.assertEqual(models["SessionInput"]["properties"]["concurrency"]["maximum"], 500)
         self.assertNotIn("password", models["AccountRecord"]["properties"])
-        self.assertNotIn("securitySchemes", schema["components"])
+        self.assertEqual(schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"], "bearer")
+        self.assertEqual(schema["paths"]["/api/v1/accounts"]["get"]["security"], [{"HTTPBearer": []}])
+        self.assertNotIn("security", schema["paths"]["/api/v1/health"]["get"])
         self.assertNotIn("/{path}", schema["paths"])
         self.assertNotIn("/api/v1/auth/session", schema["paths"])
         event_types = schema["paths"]["/api/v1/events"]["get"]["responses"]["200"]["content"]
@@ -385,6 +415,25 @@ class APIContractTests(unittest.TestCase):
         self.assertEqual(self.client.get("/%2e%2e/private.txt").status_code, 404)
 
 
+class APIAuthTests(unittest.TestCase):
+    def test_token_guards_control_routes_but_health_remains_public(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.dict("os.environ", {"AOLA_API_TOKEN": "api-test-token"}):
+            web = create_app(data_dir=directory)
+        with TestClient(web) as client:
+            for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic api-test-token"}):
+                response = client.get("/api/v1/accounts", headers=headers)
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+                self.assertEqual(response.json()["error"]["code"], "unauthorized")
+            self.assertEqual(client.get("/api/v1/accounts", params={"token": "api-test-token"}).status_code, 401)
+            self.assertEqual(client.get("/api/v1/events", params={"token": "api-test-token"},
+                                        headers={"Authorization": "Bearer wrong"}).status_code, 401)
+            self.assertEqual(client.get("/api/v1/accounts",
+                                        headers={"Authorization": "Bearer api-test-token"}).json(), [])
+            self.assertEqual(client.get("/api/v1/health").json(), {"status": "ok"})
+
+
 class LoopbackCLIAndEventsTests(unittest.TestCase):
     def test_cli_uses_http_and_sse_disconnect_does_not_cancel_tasks(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -401,7 +450,8 @@ class LoopbackCLIAndEventsTests(unittest.TestCase):
                 return await simulated_executor(*args, **kwargs)
 
             application = simulated_application(Path(temporary), executor=held_executor)
-            web = create_app(application=application)
+            api_token = "loopback-test-token"
+            web = create_app(application=application, api_token=api_token)
             server = uvicorn.Server(uvicorn.Config(web, log_level="error", lifespan="on"))
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
@@ -414,7 +464,7 @@ class LoopbackCLIAndEventsTests(unittest.TestCase):
                     while not server.started and thread.is_alive() and time.monotonic() < deadline:
                         time.sleep(0.01)
                     self.assertTrue(server.started)
-                    base = ["--url", f"http://127.0.0.1:{port}", "--json"]
+                    base = ["--url", f"http://127.0.0.1:{port}", "--json", "--token", api_token]
                     runner = CliRunner()
                     with patch.dict("os.environ", {"HTTP_PROXY": "http://127.0.0.1:1", "NO_PROXY": ""}):
                         created = runner.invoke(cli, base + ["accounts", "create", "--label", "cli-sample",
@@ -455,7 +505,7 @@ class LoopbackCLIAndEventsTests(unittest.TestCase):
                     async def read_logs():
                         async with aiohttp.ClientSession(trust_env=False) as client:
                             async with client.get(f"http://127.0.0.1:{port}/api/v1/events",
-                                                  params={"task_id": task_id}) as response:
+                                                  params={"task_id": task_id, "token": api_token}) as response:
                                 self.assertEqual(response.status, 200)
                                 self.assertEqual(response.content_type, "text/event-stream")
                                 async with asyncio.timeout(5):

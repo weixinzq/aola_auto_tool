@@ -17,7 +17,7 @@
 | :--- | :--- |
 | `cli_main.py` | 公共 HTTP CLI 与 Linux 服务启动入口，转发至 `src.interfaces.cli.main`。 |
 | `backend_main.py` | 独立后台服务启动入口（自动注入 `serve` 子命令）。 |
-| `src/interfaces/http.py` | FastAPI 应用工厂 `create_app()`：生命周期 `lifespan`、同源校验 `check_origin`、异常处理、全部 `/api/v1` 路由、SSE `/api/v1/events` 与前端静态文件托管。 |
+| `src/interfaces/http.py` | FastAPI 应用工厂 `create_app()`，负责生命周期、同源校验、可选 Bearer 鉴权、`/api/v1` 路由及前端静态文件托管。 |
 | `src/interfaces/schemas.py` | 公开响应模型（OpenAPI 与前端 `api.generated.ts` 的类型来源），包含 `AccountRecord`、`SessionRecord`、`EgressGroupRecord`、`TaskRecord`、`TaskSummary`、`TaskResults`、`LogEntry` 等。 |
 | `src/interfaces/cli.py` | 基于 Typer 的 CLI 客户端；`serve` 启动 `uvicorn(..., workers=1)`，其余命令（`accounts` 等）通过 HTTP 调用运行中的后台服务。 |
 | `src/ui/runtime_log.py` | 持久化运行诊断日志（`configure_runtime_logging`、`LoggerStream`），临时目录下的回退路径为 `aola_auto_tool/logs`。 |
@@ -56,6 +56,9 @@
 
 ## 5. 维护注意点
 
+- 服务可通过 `serve --api-token` 或环境变量 `AOLA_API_TOKEN` 启用 Bearer 鉴权。绑定到 `127.0.0.1`、`localhost` 和 `::1` 以外的地址时必须设置 token。
+- 鉴权开启时，控制面请求使用 `Authorization: Bearer <token>`，认证失败返回 401。`GET /api/v1/health` 仍可直接探活。`/api/v1/events` 在缺少 `Authorization` 时还可使用 `token` 查询参数，CLI 服务在开启鉴权时关闭请求访问日志。
+- CLI 客户端在子命令前使用 `--token`，或读取 `AOLA_API_TOKEN`。普通请求与 `logs follow` 均发送 Bearer 请求头。当前浏览器前端沿用回环访问方式，Bearer 模式下可由可信的同源反向代理为前端 API 请求注入请求头。
 - **同源校验**：非 `GET/HEAD/OPTIONS` 请求携带 `Origin` 头时必须与服务同源（`_same_origin`），否则返回 `403 origin_mismatch`。
 - **敏感字段保护**：`RequestValidationError` 处理器故意裁剪了提交值（避免密码随 422 错误回显）。
 - 账号和任务列表、日志分页、报文解析和规则生成的同步工作通过线程池运行。活动任务详情在事件循环上获取快照，脱敏、存储查询与 JSON 序列化交给线程池。账号状态或凭据有变化时，重新生成活动任务的响应。

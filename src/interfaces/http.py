@@ -6,13 +6,15 @@ from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
-from typing import Any
+from secrets import compare_digest
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.service.application import Application
@@ -26,6 +28,7 @@ from src.interfaces.schemas import (
 
 
 API_PREFIX = "/api/v1"
+_bearer_auth = HTTPBearer(auto_error=False, description="Required when AOLA_API_TOKEN is configured.")
 
 
 class InputModel(BaseModel):
@@ -88,7 +91,11 @@ def create_app(
     login_concurrency: int | None = None,
     mihomo_config: Path | None = None,
     mihomo_binary: Path | None = None,
+    api_token: str | None = None,
 ) -> FastAPI:
+    if api_token is None:
+        api_token = os.environ.get("AOLA_API_TOKEN")
+    expected_token = api_token.encode("utf-8") if api_token else b""
     directory = Path(data_dir) if data_dir is not None else default_data_dir()
     frontend = (Path(frontend_dir) if frontend_dir is not None else
                 Path(__file__).resolve().parents[2] / "frontend" / "dist").resolve()
@@ -114,9 +121,11 @@ def create_app(
 
     @app.exception_handler(ServiceError)
     async def service_error(_request: Request, error: ServiceError):
-        return JSONResponse(status_code=error.status, content={"error": {
-            "code": error.code, "message": error.message,
-        }})
+        return JSONResponse(
+            status_code=error.status,
+            content={"error": {"code": error.code, "message": error.message}},
+            headers={"WWW-Authenticate": "Bearer"} if error.status == 401 else None,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
@@ -132,11 +141,27 @@ def create_app(
                 and not _same_origin(request)):
             raise ServiceError("origin_mismatch", "A matching Origin header is required", 403)
 
+    async def check_api_token(
+        request: Request,
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_auth)],
+    ):
+        if not expected_token:
+            return
+        candidate = credentials.credentials if credentials is not None else ""
+        if request.scope["route"].path == API_PREFIX + "/events" and "authorization" not in request.headers:
+            candidate = request.query_params.get("token", "")
+        if not compare_digest(candidate.encode("utf-8"), expected_token):
+            raise ServiceError("unauthorized", "A valid Bearer token is required", 401)
+
     @app.get(API_PREFIX + "/health", response_model=HealthStatus)
     async def health():
         return {"status": "ok"}
 
-    api = APIRouter(prefix=API_PREFIX, dependencies=[Depends(check_origin)])
+    api = APIRouter(
+        prefix=API_PREFIX,
+        dependencies=[Depends(check_api_token), Depends(check_origin)],
+        responses={401: {"model": ErrorResponse}},
+    )
     account_write_lock = asyncio.Lock()
 
     @api.get("/accounts", response_model=list[AccountRecord])

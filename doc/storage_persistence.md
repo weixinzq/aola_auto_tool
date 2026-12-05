@@ -1,7 +1,7 @@
 # 数据持久化与迁移 (`storage_persistence.md`)
 
 > **隶属主文档**：[main.md](./main.md)  
-> **覆盖路径**：`src/service/store.py`、`src/service/log_writer.py`、`src/service/migrations/`
+> **覆盖路径**：`src/service/store.py`、`src/service/secrets.py`、`src/service/log_writer.py`、`src/service/migrations/`
 
 ---
 
@@ -29,7 +29,7 @@
 
 | 表名 | 主键 / 索引 | 核心字段 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `accounts` | `account_id` (PK) | `config` (JSON) | 存储账号配置（含密码）；对外查询 `private=False` 时剥离 `password`。 |
+| `accounts` | `account_id` (PK) | `config` (JSON) | 新建、修改和批量导入时，`password` 以 `enc:v1:` 开头的密文落库。公开查询移除该字段。 |
 | `egress_groups` | `group_id` (PK) | `config` (JSON) | 存储出口分组名称、`clash_policy`、`enabled`、`routing_confirmed` 等配置。 |
 | `tasks` | `task_id` (PK) | `record` (JSON) | 存储任务全量快照（状态、时间戳、参数快照、`account_results`、`server_results`）。 |
 | `task_step_batches` | `id` (PK) | `task_id`, `account_id`, `records` (JSON) | 流式追加保存各账号执行步骤结果；`get_task()` 时按 `id` 顺序拼回 `step_results`。 |
@@ -39,6 +39,8 @@
 
 ## 4. 凭据脱敏与查询设计
 
+- `SecretBox` 在 Windows 上使用当前 Windows 用户的 DPAPI。在其他平台上使用 Fernet，首次写入时在数据目录生成权限为 `0o600` 的 `credentials.key`。恢复时，Windows 需要能解密原数据的用户环境，其他平台需要恢复数据库和对应的密钥文件。
+- `Store` 在私有查询时解密密码并将其用于会话和日志脱敏。历史明文密码可直接读取，该账号下次更新时会改存密文。尚未更新的历史记录及历史备份可能仍含明文。
 - `Store` 注册账号、密码及其 MD5 和 URL 编码值。父进程生成的日志在写线程脱敏，经 Worker 脱敏的日志可直接批量落库。
 - `save_task()` 和 `append_task_steps_batch()` 对结构化数据脱敏。任务记录处理保留系统生成的 ID 和状态字段。
 - `get_accounts_by_ids()` 用一次 `SELECT … IN` 读取任务账号，按请求顺序返回，缺失账号返回 404。出口配置在服务启动时读入内存。
