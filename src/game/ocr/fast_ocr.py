@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from functools import lru_cache
-from importlib.resources import files
 from pathlib import Path
 from typing import Union
 
@@ -23,7 +22,7 @@ COLOR_MARGIN = 30
 MAX_DISTANCE = 130
 MIN_MARGIN = 12
 
-#_MODEL_RESOURCE = files("aola_accounts").joinpath("data", "fast_templates.npz")
+_MODEL_RESOURCE: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -88,13 +87,11 @@ def extract_digit_features(
 
 @lru_cache(maxsize=1)
 def _load_templates() -> tuple[np.ndarray, np.ndarray]:
-    if not _MODEL_RESOURCE.is_file():
-        raise FileNotFoundError(
-            f"fast OCR templates not found: {_MODEL_RESOURCE}. "
-            "Run image/build_fast_templates.py to generate them."
-        )
+    model_path = _MODEL_RESOURCE
+    if model_path is None:
+        raise FileNotFoundError("fast OCR templates are not configured")
 
-    with _MODEL_RESOURCE.open("rb") as stream, np.load(stream, allow_pickle=False) as model:
+    with model_path.open("rb") as stream, np.load(stream, allow_pickle=False) as model:
         templates = model["templates"].astype(np.bool_, copy=False)
         labels = model["labels"].astype(np.uint8, copy=False)
 

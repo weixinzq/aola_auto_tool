@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 
 from src.messaging.dispatcher import validate_messages
-from src.messaging.parser import SendMessage, parse_pipe_separated_messages, parse_send_message
+from src.messaging.parser import parse_pipe_separated_messages, parse_send_message
 from src.network.context import MessagePredicate
 from src.scripting.composer import MessageBatchStep, ScriptStep
 from src.scripting.loader import discover_scripts, script_module_names, _load_script
@@ -174,8 +174,9 @@ class ScriptRegistry:
                 result.append(MessageBatchStep(tuple(self.messages.decode(item) for item in validated["messages"])))
             else:
                 script = self._load(step.script_id)
+                params = deepcopy(step.params)
 
-                async def run(context, runner=script.run, params=deepcopy(step.params)):
+                async def run(context, runner=script.run, params=params):
                     return await runner(ScriptContext(context, params))
 
                 result.append(ScriptStep(replace(script, run=run)))

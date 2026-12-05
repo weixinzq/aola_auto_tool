@@ -8,7 +8,6 @@ import ipaddress
 import json
 import logging
 import os
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiohttp

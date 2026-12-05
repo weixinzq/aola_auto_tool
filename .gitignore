@@ -2,6 +2,7 @@
 *
 !*/
 !/.gitignore
+!/.gitattributes
 !/backend_main.py
 !/cli_main.py
 !/pyproject.toml
@@ -19,10 +20,26 @@
 !/frontend/src/**/*.ts
 !/frontend/src/**/*.css
 !/doc/
+!/doc/openapi.json
+!/.github/workflows/ci.yml
+!/scripts/__init__.py
+!/scripts/_template.py
+!/scripts/_export_openapi.py
+!/scripts/auto_arena.py
+!/scripts/auto_hatch.py
+!/scripts/item_count.py
+!/scripts/mt250816.py
+!/scripts/rank_info.py
 !/tests/test_300_concurrency.py
 !/tests/benchmark_300_concurrency.py
 !/tests/test_api_cli.py
+!/tests/test_parser_and_scripting.py
+!/tests/test_protocol_amf3.py
+!/tests/test_receive_trace.py
+!/tests/test_secret_store.py
 /frontend/src/**/*.test.ts
+!/frontend/src/__tests__/accountPagination.test.ts
+!/frontend/src/__tests__/scriptParams.test.ts
 
 # Local dependencies, generated output, and private task data.
 __pycache__/
@@ -49,7 +66,6 @@ obj/
 /Com/
 /Script/
 /script/
-/scripts/
 /tools/
 /csharp/
 /.agents/

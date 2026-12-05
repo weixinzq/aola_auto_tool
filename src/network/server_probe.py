@@ -67,8 +67,8 @@ async def _probe_once(config, target, timeout, outcome, redactor, transport, ste
         outcome["flash"]["status"] = "not_supported"
     if not target["h5_port"] or not target["domain"]:
         outcome["h5"]["status"] = "not_supported"
-    for transport in (transport,):
-        row = outcome[transport]
+    for selected_transport in (transport,):
+        row = outcome[selected_transport]
         if row["status"] == "not_supported":
             continue
         started = monotonic()
@@ -203,7 +203,7 @@ async def _probe_once(config, target, timeout, outcome, redactor, transport, ste
                 row["stage_durations_ms"][row["stage"]] = round((monotonic() - stage_started) * 1000, 1)
             try:
                 if socket is not None:
-                    async def close():
+                    async def close(context=context, socket=socket):
                         if context is not None:
                             try:
                                 await asyncio.wait_for(context.close(), max(1, timeout))

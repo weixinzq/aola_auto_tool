@@ -53,5 +53,6 @@
 
 - **协议严格一致性**：`src/protocol/` 与 `src/config.py` 精确对照游戏 H5 源码语义（特别是 `as3_compat`、`MsgSeq`、`encrypt`），任何改动必须验证二进制包字节级一致。
 - **C++ 扩展编译**：修改 `src/protocol/_amf3_native.cpp` 后需重新运行 `setup.py` 构建扩展，并保持与 `amf3.py` 纯 Python 回退实现行为一致。
+- `tests/test_protocol_amf3.py` 验证整数边界、浮点值、容器引用、原生与 Python 解码结果、协议加密往返及序列边界。`tests/test_parser_and_scripting.py` 验证 `#send` 语法和回包订阅生命周期。
 - **日志与敏感信息**：网络层异常和登录失败诊断（`diagnostic_dir`）可能包含 `sid`/`loginkey`，向外部暴露前必须经过 `Redactor` 脱敏。
 - 全局战斗收包跟踪启用后，将 JSONL 记录提交到 2,048 条的有界队列，由一个守护线程写入。队列满时丢弃新记录，并在正常退出时汇报累计值。正常退出会等待队列排空。默认 `logs` 目录不可写时，回退到系统临时目录下的 `aola_auto_tool/logs`。

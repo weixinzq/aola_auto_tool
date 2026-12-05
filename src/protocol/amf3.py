@@ -288,7 +288,6 @@ class Amf3Reader:
         if (ref & 0x1) == 0:
             return self._object_table[ref >> 1]
         ti = self._read_traits(ref)
-        class_name = ti.class_name
         obj: dict = {}
         self._object_table.append(obj)
         if ti.externalizable:

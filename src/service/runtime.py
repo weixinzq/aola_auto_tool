@@ -246,7 +246,7 @@ class SessionService:
         if len(set(identities)) != len(identities):
             raise ServiceError("duplicate_account", "同一登录账号不能在一个任务中重复出现", 409)
         eligible, skipped = [], []
-        for account, identity in zip(accounts, identities):
+        for account, identity in zip(accounts, identities, strict=True):
             name = account.get("label") or account["account"]
             if spec.kind == "execute" and spec.session_policy == "existing":
                 session = self._sessions.get(account["account_id"])
@@ -349,7 +349,9 @@ class SessionService:
                 connection = self._connection(session, account)
                 session.state = "connecting"
                 self._publish(session)
-                log = lambda message, **options: self._log(session, message, **options)
+                def log(message, **options):
+                    self._log(session, message, **options)
+
                 await connection.probe_server(target, timeout, outcome, steps=steps, attempts=attempts,
                                               log=log, window=window, start_at=start_at, start_before=start_before)
         finally:

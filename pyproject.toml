@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["httpx>=0.28,<1"]
+test = ["httpx>=0.28,<1", "ruff==0.15.2"]
 
 [project.scripts]
 aola = "src.interfaces.cli:main"
@@ -26,3 +26,14 @@ include = ["src*", "scripts*"]
 
 [tool.setuptools.package-data]
 "src.service" = ["migrations/*.py", "migrations/versions/*.py"]
+
+[tool.ruff]
+target-version = "py312"
+respect-gitignore = false
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "E722"]
+ignore = ["E501"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument", "fastapi.Query", "fastapi.Depends"]

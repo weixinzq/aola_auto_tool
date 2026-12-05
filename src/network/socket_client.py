@@ -137,7 +137,8 @@ class GameSocket:
                 async with asyncio.timeout(2.0):
                     while True:
                         b = await self._reader.readexactly(1)
-                        if b[0] == 0: break
+                        if b[0] == 0:
+                            break
                         policy.append(b[0])
                 if not _policy_allows_game_socket(bytes(policy), port):
                     self.disconnect_reason = "TCP 安全策略无效或未允许当前游戏域名及端口"
@@ -172,7 +173,8 @@ class GameSocket:
     async def connect_ws(self, domain: str, port: int, timeout: float = 2) -> bool:
         """WebSocket 连接 (H5 端口)"""
         try:
-            import websockets, ssl
+            import ssl
+            import websockets
             ws_url = f"wss://{domain}:{port}"
             ssl_ctx = ssl.create_default_context()
             ssl_ctx.check_hostname = False
@@ -269,7 +271,7 @@ class GameSocket:
             )
             logger.exception("game packet send failed")
             raise
-    
+
     def _gen_packet_num(self) -> int:
         if self._packet_num == -1:
             self._packet_num = 0
@@ -431,12 +433,14 @@ class GameSocket:
         deadline = asyncio.get_event_loop().time() + timeout
         while True:
             remaining = deadline - asyncio.get_event_loop().time()
-            if remaining <= 0: return (None, None)
+            if remaining <= 0:
+                return (None, None)
             try:
                 result = await asyncio.wait_for(self._recv_packet(), timeout=remaining)
             except (asyncio.TimeoutError, asyncio.IncompleteReadError):
                 return (None, None)
-            if result is None or result[0] is None: return (None, None)
+            if result is None or result[0] is None:
+                return (None, None)
             body_raw, _sequence = result
             if not isinstance(body_raw, (bytes, bytearray)) or len(body_raw) < 1:
                 continue
@@ -544,7 +548,7 @@ class GameSocket:
             else:
                 p = field_start
                 break
-        
+
         if not names:
             # Fallback: return empty
             return {}
@@ -557,7 +561,7 @@ class GameSocket:
                 fields[name] = reader.read_object()
             except (EOFError, ValueError, IndexError, struct.error):
                 break
-        
+
         return fields
 
     # ── 构建内层包体 ──
@@ -615,9 +619,9 @@ class GameSocket:
     ) -> None:
         """
         BinaryMsgWriter.ts:71-81 — sendXtMessage
-        
+
         包格式: [type=1][action=10033][roomId][2B extId][UTF cmd][AMF3 {data: ByteArray}]
-        
+
         内层 encrypt (BinaryMsgWriter.ts:82-103):
           1. getMessageSequence(extId) → seq
           2. params[":ext_seq;"] = seq
@@ -699,49 +703,8 @@ class GameSocket:
         return results
 
     async def _recv_ext_responses_legacy(self, timeout: float = 3.0, max_count: int = 100) -> list[dict]:
-        """
-        接收多个 EXT 响应，直到超时或达到上限。
-        用于持续监听服务端推送的 EXT 数据。
-        返回解析后的 dict 列表。
-        """
-        results = []
-        import asyncio
-        deadline = asyncio.get_event_loop().time() + timeout
-        while len(results) < max_count:
-            remaining = deadline - asyncio.get_event_loop().time()
-            if remaining <= 0:
-                break
-            try:
-                result = await asyncio.wait_for(self._recv_packet(), timeout=remaining)
-            except (asyncio.TimeoutError, asyncio.IncompleteReadError):
-                break
-            if result is None or result[0] is None:
-                break
-            body_raw, seq = result
-            if not isinstance(body_raw, (bytes, bytearray)) or len(body_raw) < 1:
-                continue
-
-            # EXT 响应: body 直接是 AMF3 数据 (无 [type][action] 包头)
-            # 第一字节是 AMF3 类型, 直接解析
-            if first_byte == MSG_TYPE_EXT:
-                body = outer_xor_encrypt(body_raw, seq)
-                if len(body) < 1:
-                    continue
-                try:
-                    amf_reader = Amf3Reader(body)
-                    amf_obj = amf_reader.read_object()
-                except (EOFError, ValueError):
-                    amf_obj = {}
-                if isinstance(amf_obj, dict):
-                    results.append(amf_obj)
-                continue
-            # SYS 消息: body[pos:] 是老格式字段
-            if len(body) > 1:
-                result_dict = self._parse_sys_fields(body)
-                if result_dict:
-                    results.append(result_dict)
-            # Skip non-EXT messages (SYS, etc.)
-        return results
+        """Compatibility wrapper for the shared receive and decode path."""
+        return await self.recv_ext_responses(timeout=timeout, max_count=max_count)
 
 
 

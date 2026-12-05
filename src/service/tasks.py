@@ -535,12 +535,13 @@ class TaskService:
                           and run.spec.mode == "all_online")
             if run.spec.kind == "server_probe":
                 await self._gather(run, (self._probe_account(run, account, row, semaphore)
-                    for account, row in zip(run.accounts, run.record["account_results"])))
+                    for account, row in zip(run.accounts, run.record["account_results"], strict=False)))
                 return
             await self._gather(run, (
                 self._one(run, account, row, semaphore, prepare_only=all_online)
                 for account, row in zip(run.accounts,
-                                        (row for row in run.record["account_results"] if row["state"] != "skipped"))
+                                        (row for row in run.record["account_results"] if row["state"] != "skipped"),
+                                        strict=False)
             ))
             if all_online and not run.stop_reason:
                 await self._gather(run, (self._execute_ready(run, row)

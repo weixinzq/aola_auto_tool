@@ -64,4 +64,5 @@
 - 新增脚本可复制 `scripts/_template.py` 并改为普通文件名。发现器会跳过以下划线开头的文件。公共契约可从 `src.scripting` 导入。
 - 脚本可选声明 `PARAMS_MODEL` 为 Pydantic `BaseModel` 子类。发现器将 JSON Schema 保存到 `InteractionScript.params_schema`，供脚本清单展示。执行时仍由脚本读取 `context.params` 并按原有规则检查参数。
 - 单次请求可用 `context.request_xt(...)` 等待符合条件的回包。自行处理多步或多条回包时，用 `with context.messages.subscribe() as subscription` 在离开代码块时关闭订阅。
+- `tests/test_parser_and_scripting.py` 覆盖脚本发现、参数 Schema 提取、回包成功与超时清理。快速 OCR 模板未配置时，`recognize_bytes()` 使用现有的通用识别路径。
 - 更新脚本后，同步维护本子文档第 4 节的内置脚本清单及 [main.md](./main.md) 变更日志。

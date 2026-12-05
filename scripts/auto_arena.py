@@ -73,7 +73,6 @@ async def _run(context: AppContext, log, mt: int, mode: str, *, select_mode=None
         'join_battle_cd': '服务器提示战斗速度过快，要求重新登录；停止任务，不自动重新匹配',
         'SA231229_te': '服务器通知进入战斗失败；停止任务，不自动重新匹配',
     }
-    terminal_commands = {*failure_reasons, 'SA231229_CmdReMatch', 'SA231229_fe'}
 
     def observe_terminal(message):
         nonlocal opponent_fled, limited_reply, battle_started, battle_finished, battle_unique_id
@@ -264,7 +263,7 @@ async def _run(context: AppContext, log, mt: int, mode: str, *, select_mode=None
                                                                   VERIFY_TIMEOUT_SECONDS)
                         except TimeoutError:
                             raise battle_control.BattleStateError(
-                                f'{VERIFY_TIMEOUT_SECONDS:g} 秒内未收到验证回包，停止流程，不重新匹配')
+                                f'{VERIFY_TIMEOUT_SECONDS:g} 秒内未收到验证回包，停止流程，不重新匹配') from None
                         if reply is None:
                             return False
                         cd = verification_cooldown(reply)
@@ -310,7 +309,7 @@ async def _run(context: AppContext, log, mt: int, mode: str, *, select_mode=None
                             reply = await next_verification_reply(refresh, 'SA231229_verifyRefresh',
                                                                   VERIFY_TIMEOUT_SECONDS)
                         except TimeoutError:
-                            raise battle_control.BattleStateError('刷新验证图片超时，停止流程')
+                            raise battle_control.BattleStateError('刷新验证图片超时，停止流程') from None
                         if reply is None:
                             return False
                         if reply.get('r') != 1:
@@ -442,7 +441,7 @@ async def _run(context: AppContext, log, mt: int, mode: str, *, select_mode=None
             raise ScriptExecutionError(
                 f"步骤 {failure.step}（{failure.description}）失败：{failure.error}",
                 error.send_results,
-            )
+            ) from None
         if context.battle.battle_epoch == previous_epoch + 1 and context.battle.phase == 'idle':
             if battle_started is not None and battle_finished is not None:
                 log(f'[战斗结束] 耗时={battle_finished - battle_started:.3f}秒')

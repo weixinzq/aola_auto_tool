@@ -3,7 +3,6 @@ config.py — 协议常量，精确对照 H5 源码
 src: UpCmd.ts, DownCmd.ts, Amf3Types.ts, MsgSeq.ts, BinaryMsgWriter.ts
 """
 import json
-import os
 import pathlib
 import sys
 

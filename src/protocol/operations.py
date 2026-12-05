@@ -4,7 +4,6 @@ protocol.py — 奥拉星 H5 客户端高层协议
 """
 from __future__ import annotations
 import asyncio
-import random
 from src.network.socket_client import GameSocket
 
 # Extension IDs — 对照 ExtMap.ts
@@ -23,7 +22,7 @@ async def init_game(
 ) -> None:
     """
     游戏初始化 — 对照 BootLoader.ts:77-96
-    
+
     H5 在 logOK 后并行请求服务器时间、会员权限和启动信息。
     $ev (ext=0) 是内部事件，跳过。
     """

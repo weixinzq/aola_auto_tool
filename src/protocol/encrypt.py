@@ -18,7 +18,7 @@ from src.config import INNER_KEY_MASK
 def encrypt_byte_array(seq: int, data: bytearray) -> bytearray:
     """
     内层加密 — BinaryMsgWriter.ts:136-150
-    
+
     key = (seq & 0x1FFFFFFC) >> 2
     decryptKey = [(key>>22)&0xFF, (key>>18)&0xFF, (key>>9)&0xFF, (key>>2)&0xFF]
     XOR + swap(每4字节块, idx ↔ idx+2)
@@ -48,7 +48,7 @@ def encrypt_byte_array(seq: int, data: bytearray) -> bytearray:
 def outer_xor_encrypt(payload: bytes, pkt_seq: int) -> bytes:
     """
     外层加密 — SocketServerClient.ts:97-113
-    
+
     key = pkt_seq 的 4 字节大端表示
     对整个 payload XOR key (循环 4 字节)
     """
