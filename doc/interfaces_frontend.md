@@ -69,5 +69,5 @@
 - 会话连接、重连和断开请求的 `concurrency` 上限为 500，实际同时连接数仍受运行时登录名额与出口容量限制。
 - `GET /api/v1/scripts` 的每项记录保留 `script_id`、`name` 和 `description`。脚本声明 `PARAMS_MODEL` 时，`params_schema` 返回对应 JSON Schema，否则为 `null`。
 - 修改 HTTP 契约后，在项目根目录运行 `python -m scripts._export_openapi` 导出 `doc/openapi.json`。在 `frontend` 下运行 `npm run api:generate` 更新 `src/api.generated.ts`，用 `npm run api:check` 验证两者一致。
-- 在项目根目录运行 `python -m unittest tests.test_api_cli -v`。测试覆盖携带 `Origin` 的写请求、账号脱敏、池化会话与出口排队、任务列表与详情、日志分页、SSE 断开后的任务状态及 CLI 错误响应。
+- 在项目根目录运行 `python -m unittest tests.test_api_cli -v`。测试覆盖携带 `Origin` 的写请求、账号脱敏、池化会话与出口排队、任务列表与详情、日志分页、SSE 断开后的任务状态及 CLI 错误响应。CLI 选项断言比较去掉终端色码后的文本，以兼容彩色 CI 日志。
 - 前端 CI 执行 `npm ci`、`npm run typecheck`、`npm run test` 和 `npm run api:check`。Vitest 用例覆盖脚本参数的 JSON 结构与数字边界，以及账号列表分页和收缩后的页码校正。

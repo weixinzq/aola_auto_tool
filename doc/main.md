@@ -104,3 +104,4 @@
 | 2026-12-05 | 账号密码新增静态加密及历史明文兼容读取，HTTP 控制面支持 Bearer 鉴权，CLI 拒绝无 token 的非回环绑定。 | [存储](./storage_persistence.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-05 | 建立 OpenAPI 导出与前端类型生成流程，补齐协议、脚本和前端单测，加入 Ruff 和 CI 门禁。 | [HTTP 与前端](./interfaces_frontend.md)、[网络](./network_protocol.md)、[脚本](./scripting_game.md)、[服务编排](./service_orchestration.md)、[Worker 与出口](./workers_egress.md) |
 | 2026-12-05 | 将下行包体解码拆至协议层，`GameSocket` 负责收发和房间状态，新增合成帧和收包回归。 | [网络](./network_protocol.md) |
+| 2026-12-05 | 修正 GitHub Actions 彩色终端下的 CLI 错误提示断言。 | [HTTP 与前端](./interfaces_frontend.md) |

@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import aiohttp
+from click import unstyle
 from fastapi.testclient import TestClient
 from fastapi import Request
 from pydantic import ValidationError
@@ -147,7 +148,7 @@ class AdapterInvariantTests(unittest.TestCase):
         with patch("uvicorn.run") as run:
             rejected = CliRunner().invoke(cli, command, env={"AOLA_API_TOKEN": ""})
             self.assertEqual(rejected.exit_code, 2, rejected.output)
-            self.assertIn("--api-token", rejected.output)
+            self.assertIn("--api-token", unstyle(rejected.output))
             run.assert_not_called()
         with patch("src.interfaces.http.create_app") as factory, patch("uvicorn.run") as run:
             accepted = CliRunner().invoke(cli, command, env={"AOLA_API_TOKEN": "server-test-token"})
@@ -159,7 +160,7 @@ class AdapterInvariantTests(unittest.TestCase):
         result = CliRunner().invoke(cli, ["accounts", "create", "--account", "sample-login",
                                          "--password", "local-test-password"])
         self.assertEqual(result.exit_code, 2)
-        self.assertIn("--label", result.output)
+        self.assertIn("--label", unstyle(result.output))
 
 
 class APIContractTests(unittest.TestCase):
