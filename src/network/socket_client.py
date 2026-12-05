@@ -22,10 +22,10 @@ import time
 import xml.etree.ElementTree as ET
 from typing import Any, Callable
 
-from src.config import UpCmd, DownCmd, MSG_TYPE_SYS, MSG_TYPE_EXT
+from src.config import UpCmd, MSG_TYPE_SYS
 from src.protocol.msgseq import MsgSeq, InnerSeq
-from src.protocol.amf3 import Amf3Reader, decode_amf3
 from src.protocol.encrypt import outer_xor_encrypt
+from src.protocol import packet_decoder
 from src.protocol.message_codec import (
     build_login_message,
     build_message,
@@ -361,71 +361,38 @@ class GameSocket:
         return (None, None)
 
     def _decode_server_body(self, body: bytes) -> dict:
-        """Decode one validated server body beginning with its message type."""
-        if not body:
-            raise ValueError("服务端消息缺少类型字段")
-
-        msg_type = body[0]
-        if msg_type == MSG_TYPE_SYS:
-            system = self._parse_headered_system(body)
-            if system is None:
-                if len(body) < 7:
-                    raise ValueError("服务端系统消息头不完整")
-                action = struct.unpack(">H", body[1:3])[0]
-                room_id = struct.unpack(">i", body[3:7])[0]
-                fields = self._parse_sys_fields(body[7:])
-                system = {"_type": MSG_TYPE_SYS, "_action": action, "_room_id": room_id}
-                if fields:
-                    system.update(fields)
-            if system.get("_cmd") == "joinOK":
-                room_id = system.get("room_id")
-                header_room_id = system.get("_room_id")
-                valid_room_id = (
-                    isinstance(room_id, int)
-                    and not isinstance(room_id, bool)
-                    and room_id > 0
-                )
-                valid_header = header_room_id == -1 or (
-                    isinstance(header_room_id, int)
-                    and not isinstance(header_room_id, bool)
-                    and header_room_id > 0
-                    and header_room_id == room_id
-                )
-                if valid_room_id and valid_header:
-                    self.active_room_id = room_id
-                    self.active_room_name = str(system.get("room_name", ""))
-                else:
-                    self.active_room_id = -1
-                    self.active_room_name = ""
-                    system["parse_error"] = (
-                        "joinOK 房间 ID 无效或不一致："
-                        f"header={header_room_id!r}, payload={room_id!r}"
-                    )
-            elif system.get("_cmd") in {"joinKO", "logKO"}:
+        """Decode one frame body and apply any system room-state update."""
+        message = packet_decoder.decode_server_body(body)
+        if body[0] != MSG_TYPE_SYS:
+            return message
+        if message.get("_cmd") == "joinOK":
+            room_id = message.get("room_id")
+            header_room_id = message.get("_room_id")
+            valid_room_id = (
+                isinstance(room_id, int)
+                and not isinstance(room_id, bool)
+                and room_id > 0
+            )
+            valid_header = header_room_id == -1 or (
+                isinstance(header_room_id, int)
+                and not isinstance(header_room_id, bool)
+                and header_room_id > 0
+                and header_room_id == room_id
+            )
+            if valid_room_id and valid_header:
+                self.active_room_id = room_id
+                self.active_room_name = str(message.get("room_name", ""))
+            else:
                 self.active_room_id = -1
                 self.active_room_name = ""
-            return system
-
-        if msg_type == MSG_TYPE_EXT:
-            try:
-                message = decode_amf3(body[1:])
-            except (EOFError, ValueError, IndexError, struct.error) as exc:
-                raise ValueError(
-                    f"服务端 AMF3 消息解析失败：type={msg_type}, bytes={len(body)}"
-                ) from exc
-            if not isinstance(message, dict):
-                raise ValueError(
-                    "服务端扩展消息不是 AMF3 对象："
-                    f"type={msg_type}, bytes={len(body)}"
+                message["parse_error"] = (
+                    "joinOK 房间 ID 无效或不一致："
+                    f"header={header_room_id!r}, payload={room_id!r}"
                 )
-            return message
-
-        if msg_type == 2:
-            return {"_type": 2, "data": body[1:]}
-
-        raise ValueError(
-            f"未知服务端消息类型：type={msg_type}, bytes={len(body)}"
-        )
+        elif message.get("_cmd") in {"joinKO", "logKO"}:
+            self.active_room_id = -1
+            self.active_room_name = ""
+        return message
 
     async def _recv_any_packet(self, timeout: float = 15.0) -> tuple[dict | None, bytes | None]:
         """接收下一个消息并解析"""
@@ -461,108 +428,13 @@ class GameSocket:
 
     @staticmethod
     def _read_prefix_string(data: bytes, position: int) -> tuple[str, int]:
-        if position + 2 > len(data):
-            raise ValueError("系统消息缺少字符串长度")
-        length = struct.unpack(">H", data[position:position + 2])[0]
-        start = position + 2
-        end = start + length
-        if end > len(data):
-            raise ValueError("系统消息字符串超出数据范围")
-        return data[start:end].decode("utf-8", errors="replace"), end
+        return packet_decoder.read_prefix_string(data, position)
 
     def _parse_headered_system(self, data: bytes) -> dict | None:
-        """Parse the unencrypted SYS room/login error messages used by H5."""
-        if len(data) < 7 or data[0] != MSG_TYPE_SYS:
-            return None
-        action = struct.unpack(">H", data[1:3])[0]
-        if action not in {DownCmd.joinOK, DownCmd.joinKO, DownCmd.logKO}:
-            return None
-        header_room_id = struct.unpack(">i", data[3:7])[0]
-        result = {"_action": action, "_room_id": header_room_id}
-        position = 7
-        try:
-            if action == DownCmd.joinOK:
-                if position + 4 > len(data):
-                    raise ValueError("joinOK 缺少房间 ID")
-                room_id = struct.unpack(">i", data[position:position + 4])[0]
-                position += 4
-                room_name, position = self._read_prefix_string(data, position)
-                if position + 4 > len(data):
-                    raise ValueError("joinOK 缺少房间容量")
-                max_users = struct.unpack(">i", data[position:position + 4])[0]
-                position += 4
-                join_data, _ = self._read_prefix_string(data, position)
-                result.update(
-                    {
-                        "_cmd": "joinOK",
-                        "room_id": room_id,
-                        "room_name": room_name,
-                        "max_users": max_users,
-                        "join_data": join_data,
-                    }
-                )
-            elif action == DownCmd.joinKO:
-                error, _ = self._read_prefix_string(data, position)
-                result.update({"_cmd": "joinKO", "msg": error})
-            else:
-                error, _ = self._read_prefix_string(data, position)
-                result.update({"_cmd": "logKO", "msg": error})
-        except ValueError as exc:
-            command = {
-                DownCmd.joinOK: "joinOK",
-                DownCmd.joinKO: "joinKO",
-                DownCmd.logKO: "logKO",
-            }[action]
-            result.update({"_cmd": command, "parse_error": str(exc)})
-        return result
+        return packet_decoder.parse_headered_system(data)
 
     def _parse_sys_fields_legacy(self, data: bytes) -> dict:
-        """解析老的 AMF 字段格式: 先读所有字段名再读值"""
-        p = 0
-        names = []
-
-        # Phase 1: 读取名字。name_len 为奇数(2*strlen+1)，值类型为 1-6
-        # 策略: 贪心读名字直到 name_len < 2（无效长度），且确保至少读了所有可解析的名字
-        while p + 1 < len(data):
-            field_start = p
-            name_len = data[p]
-            # 如果字节是有效的值类型(1-6)且不是合法的 name_len(必须是奇数>=3)，切换
-            # 1,2 是类型(不是name_len); 4,6 是类型(偶数→不是name_len)
-            # 3,5 既是类型也是name_len → 二义性时先当name_len读
-            if name_len < 3 or name_len > 200 or name_len % 2 == 0:
-                break
-            p += 1
-            name_bytes = (name_len - 1) // 2
-            if name_bytes <= 0 or p + name_bytes > len(data):
-                # 回退
-                p -= 1
-                break
-            try:
-                name = data[p:p + name_bytes].decode('utf-8')
-            except (UnicodeDecodeError, ValueError):
-                p = field_start
-                break
-            p += name_len // 2
-            if name and name.isprintable() and len(name) > 0:
-                names.append(name)
-            else:
-                p = field_start
-                break
-
-        if not names:
-            # Fallback: return empty
-            return {}
-
-        # Phase 2: values are consecutive AMF3 values sharing reference tables.
-        fields = {}
-        reader = Amf3Reader(data[p:])
-        for name in names:
-            try:
-                fields[name] = reader.read_object()
-            except (EOFError, ValueError, IndexError, struct.error):
-                break
-
-        return fields
+        return packet_decoder.parse_sys_fields_legacy(data)
 
     # ── 构建内层包体 ──
 

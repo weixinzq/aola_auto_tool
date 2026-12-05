@@ -34,6 +34,7 @@
 !/tests/benchmark_300_concurrency.py
 !/tests/test_api_cli.py
 !/tests/test_parser_and_scripting.py
+!/tests/test_packet_decoder.py
 !/tests/test_protocol_amf3.py
 !/tests/test_receive_trace.py
 !/tests/test_secret_store.py
