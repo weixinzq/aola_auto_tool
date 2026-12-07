@@ -8,13 +8,19 @@ from datetime import datetime, timedelta, timezone
 from time import monotonic
 from weakref import WeakKeyDictionary
 
-from src.messaging.parser import SendMessage
-from src.messaging.dispatcher import SendResult
 from src.game.battle import control as battle_control
-from src.network.context import AppContext
-from src.scripting.composer import MessageBatchStep, ScriptStep, execute_steps
-from src.scripting.loader import InteractionScript, ScriptExecutionError
 from src.game.ocr.ocr import recognize_bytes
+from src.scripting import (
+    AppContext,
+    InteractionScript,
+    MessageBatchStep,
+    ScriptExecutionError,
+    ScriptStep,
+    SendMessage,
+    SendResult,
+    execute_steps,
+)
+
 SCRIPT_NAME = "自动竞技场"
 SCRIPT_DESCRIPTION = '参数: mt , mode'
 BEIJING = timezone(timedelta(hours=8))

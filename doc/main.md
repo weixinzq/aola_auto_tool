@@ -81,6 +81,7 @@
 
 ## 4. 关键运行约束与并发验收
 
+- 新版在 aliyun 上的启动、访问和日常操作见 [新版工作台使用手册](./linux_usage.md)。
 - 控制面由 `cli_main.py serve` 以 `uvicorn(..., workers=1)` 启动，`InstanceLock` 保证同一数据目录只有一个服务实例。
 - `serve` 绑定非回环地址时要求 `--api-token` 或 `AOLA_API_TOKEN`，`/api/v1/health` 可直接探活。
 - 每个出口 IP 最多承载 25 个在线会话。全局登录信号量默认为 20，连接握手完成便释放该名额。HTTP 单次会话操作允许指定最高 500 的并发度。
@@ -101,6 +102,8 @@
 | 2026-11-26 | 完成 300 会话并发改造，加入 SQLite 批量写入和留存、按来源脱敏、任务快照异步持久化、Worker IPC 与 SSE 合批，并调整会话操作并发上限。 | [服务编排](./service_orchestration.md)、[存储](./storage_persistence.md)、[Worker 与出口](./workers_egress.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-11-26 | 将旧 API 测试迁移到当前 HTTP 和 CLI 契约。14 项 API 用例及另外 58 项并发、存储和 Worker 回归通过。 | [HTTP 与前端](./interfaces_frontend.md) |
 | 2026-11-26 | 拆分持久化控制与日志队列，增加锁错误重试和故障隔离，缓存出口配置，移出主循环的数据库调用，并解除日志轮询与 Worker 步骤的反压。80 项回归及 30 秒本机压测通过。 | [服务编排](./service_orchestration.md)、[存储](./storage_persistence.md)、[Worker 与出口](./workers_egress.md)、[HTTP 与前端](./interfaces_frontend.md) |
+| 2026-11-26 | 补齐新版 Linux 工作区的操作手册，覆盖启动、SSH 转发、IP 池、账号会话、任务和 CLI。 | [使用手册](./linux_usage.md)、[HTTP 与前端](./interfaces_frontend.md)、[Worker 与出口](./workers_egress.md) |
+| 2026-11-27 | 记录 aliyun 一次性定时组合任务的预检、触发和结果查询方式。 | [使用手册](./linux_usage.md) |
 | 2026-12-05 | 新增脚本 SDK、模板和自动清理的回包订阅，脚本清单可提供参数 JSON Schema。 | [脚本](./scripting_game.md)、[网络](./network_protocol.md)、[服务编排](./service_orchestration.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-05 | 清理退役的交互 CLI、登录外壳和宠物占位模块，收紧旧系统字段解码的异常处理，战斗收包日志改为后台有界写入。 | [网络](./network_protocol.md)、[脚本](./scripting_game.md)、[HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-05 | 账号密码新增静态加密及历史明文兼容读取，HTTP 控制面支持 Bearer 鉴权，CLI 拒绝无 token 的非回环绑定。 | [存储](./storage_persistence.md)、[HTTP 与前端](./interfaces_frontend.md) |
@@ -108,3 +111,11 @@
 | 2026-12-05 | 将下行包体解码拆至协议层，`GameSocket` 负责收发和房间状态，新增合成帧和收包回归。 | [网络](./network_protocol.md) |
 | 2026-12-05 | 修正 GitHub Actions 彩色终端下的 CLI 错误提示断言。 | [HTTP 与前端](./interfaces_frontend.md) |
 | 2026-12-06 | 增加 Windows 一键自检，统一 OpenAPI 导出入口并完善云端 CI 门禁。 | [HTTP 与前端](./interfaces_frontend.md) |
+| 2026-12-06 | 统一竞技场和孵化脚本的公共契约导入，使用 `src.scripting` 门面。 | [脚本](./scripting_game.md) |
+| 2026-12-06 | 记录远程服务器 `MostGloriousPMResponder_8`（extId=42）不同发包间隔（10–200ms）实测限流基线、`(100, 200]` ms 二分最小稳定间隔 157 ms、单连接 ~99 请求累计上限、三组非均匀突发对照，以及本机（`Meta` TUN+`WLAN`，`p50=39.7ms`）与 `aliyun`（停 `aola-tun` 后 `eth0` 直连，`p50=32.2ms`、`p95=32.6ms`）50×200ms RTT 实测对比。 | [网络](./network_protocol.md) |
+| 2026-12-06 | 记录荣耀榜 `index=495–574` 的 80 条实测回包，以及第 665–667 名的 189 条记录和 `ti` 毫秒转换口径。 | [网络](./network_protocol.md) |
+| 2026-12-06 | 为荣耀榜表格增加 63 个 `index` 的相邻名次 `ti` 毫秒差。 | [网络](./network_protocol.md) |
+| 2026-12-06 | 整理荣耀榜 Markdown 明细，按 `index` 并列展示三个名次及两段时间差。 | [网络](./network_protocol.md) |
+| 2026-12-06 | 实测本机系统代理开启、Clash TUN 关闭时游戏 TCP 经 WLAN 直连，记录 200 条榜单回包的 RTT 和 17 跳路由。 | [网络](./network_protocol.md) |
+| 2026-12-06 | 重测开启 Clash TUN 后的 200 条榜单回包，确认 `GEOIP,cn` 选中 `DIRECT` 并对比两轮应用层 RTT。 | [网络](./network_protocol.md) |
+| 2026-12-06 | 补全单账号荣耀榜轮询脚本 `scripts/specify_rank.py`，并新增双账号分离 CLI `tools/specify_rank_dual.py`（1 查询号 + 1 空闲主号，间隔 `>= 200ms`）。 | [脚本](./scripting_game.md) |

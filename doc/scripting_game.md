@@ -54,6 +54,7 @@
 | `scripts/item_count.py` | `run()`, `PARAMS_MODEL` | 查询道具数量，`item_id` 为正整数。 |
 | `scripts/mt250816.py` | `run()`, `keep_mt250816_best()`, `PARAMS_MODEL` | 活动 `MT250816` 分数选择，`stage` 为 1～4 的整数。 |
 | `scripts/rank_info.py` | `run()`, `parse_rank()` | 查询账号排位赛季信息并输出当前展示段位。 |
+| `scripts/specify_rank.py` | `run()`, `PARAMS_MODEL` | 在当前会话轮询荣耀榜。必填 `petid`、`index`、`rank`，当 `total == rank - 1` 时发送一次登记。默认每 200 ms 查询，越过目标即停止，可用 `ignore_overshoot` 继续等待。 |
 
 ---
 
@@ -61,8 +62,10 @@
 
 - **会话复用原则**：`src/game/` 与 `scripts/` 中的业务操作严禁自行新建连接，必须复用调用方传入的 `ScriptContext` / 会话上下文。
 - **日志克制原则**：高频战斗或轮询脚本应尽量通过 `key_logs.py` 控制跨进程日志频率，避免在高并发在线场景下产生日志风暴。
-- 新增脚本可复制 `scripts/_template.py` 并改为普通文件名。发现器会跳过以下划线开头的文件。公共契约可从 `src.scripting` 导入。
+- 新增脚本可复制 `scripts/_template.py` 并改为普通文件名。发现器会跳过以下划线开头的文件。公共契约可从 `src.scripting` 导入，写法见 `scripts/auto_arena.py` 和 `scripts/auto_hatch.py`。
 - 脚本可选声明 `PARAMS_MODEL` 为 Pydantic `BaseModel` 子类。发现器将 JSON Schema 保存到 `InteractionScript.params_schema`，供脚本清单展示。执行时仍由脚本读取 `context.params` 并按原有规则检查参数。
 - 单次请求可用 `context.request_xt(...)` 等待符合条件的回包。自行处理多步或多条回包时，用 `with context.messages.subscribe() as subscription` 在离开代码块时关闭订阅。
+- 荣耀榜脚本的 `interval_ms` 最小为 100，`timeout` 默认 300 秒，包含初始化和轮询。超时会记录日志并抛出 `TimeoutError`。登记发送后单独等待回包 15 秒，未收到回包时任务报告超时，登记结果未知。
+- 双账号分离 CLI 工具 `tools/specify_rank_dual.py`（`DualAccountRankCoordinator`）支持同一事件循环内的 1 个查询号（`interval_ms >= 200`）+ 1 个空闲待命主号分离协作：查询号命中 `total == rank - 1` 后立即由空闲主号发送一次 `MostGloriousPMResponder_3` 登记（支持 `--dry-run` 演练、`--ignore-overshoot` 与脱敏结果输出）。
 - `tests/test_parser_and_scripting.py` 覆盖脚本发现、参数 Schema 提取、回包成功与超时清理。快速 OCR 模板未配置时，`recognize_bytes()` 使用现有的通用识别路径。
 - 更新脚本后，同步维护本子文档第 4 节的内置脚本清单及 [main.md](./main.md) 变更日志。

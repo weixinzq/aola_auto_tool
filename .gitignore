@@ -21,6 +21,7 @@
 !/frontend/src/**/*.ts
 !/frontend/src/**/*.css
 !/doc/
+!/doc/linux_usage.md
 !/doc/openapi.json
 !/.github/workflows/ci.yml
 !/scripts/__init__.py

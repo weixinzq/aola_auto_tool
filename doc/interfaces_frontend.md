@@ -9,6 +9,8 @@
 
 负责对外暴露统一的控制面入口，将 HTTP 请求、命令行指令和浏览器交互转换为对 `Application` 应用服务的调用；**不包含核心业务状态**，所有状态归属 `src/service/`。
 
+服务器启动、浏览器访问和 CLI 操作见 [新版工作台使用手册](./linux_usage.md)。
+
 ---
 
 ## 2. 入口与文件清单
@@ -67,7 +69,7 @@
 - 会话列表在线程池读取账号后在事件循环组装运行态。任务预检、账号修改与删除、已完成任务清理均在线程池执行数据库操作。
 - 任务详情 SSE 将已提交的日志批次合并为一次传输，每条日志仍有独立的 `data:` 帧和 `event: "log"` 字段。客户端可继续使用原有事件解析与 `after` 分页游标。
 - 活动任务日志分页直接返回已提交记录，通常在 200 ms 批处理窗口内可查。日志查询和 JSON 响应在线程池完成，终态查询等待已入队日志提交。
-- 会话连接、重连和断开请求的 `concurrency` 上限为 500，实际同时连接数仍受运行时登录名额与出口容量限制。
+- 会话连接、重连和断开请求的 HTTP `concurrency` 上限为 500，CLI 的 `--concurrency` 上限为 100，实际同时连接数仍受运行时登录名额与出口容量限制。
 - `GET /api/v1/scripts` 的每项记录保留 `script_id`、`name` 和 `description`。脚本声明 `PARAMS_MODEL` 时，`params_schema` 返回对应 JSON Schema，否则为 `null`。
 - 在项目根目录运行 `python scripts/_export_openapi.py` 导出 `doc/openapi.json`。脚本加载当前检出的 FastAPI 应用工厂并直接调用 `openapi()`。生成后可用 `git diff --exit-code -- doc/openapi.json` 检查规范差异。
 - 在 `frontend` 下运行 `npm run api:generate` 更新 `src/api.generated.ts`，用 `npm run api:check` 验证两者一致。

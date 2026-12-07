@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from src.config import PROJECT_ROOT
-from src.network.context import AppContext, MessageSubscription
+from src.scripting import AppContext, MessageSubscription
 
 SCRIPT_NAME = "孵化所有亚比蛋"
 SCRIPT_DESCRIPTION = "查询账号下未孵化和待收取的蛋，自动孵化并收取"
