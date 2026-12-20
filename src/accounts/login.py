@@ -3,17 +3,21 @@ login.py — HTTP 登录、响应解析和服务器列表模型
 """
 from __future__ import annotations
 import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import socket as socket_mod
+import ssl
+import time
+from typing import Optional
 import urllib.parse
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
-from typing import Optional
+import zlib
 import aiohttp
 from aiohttp_socks import ProxyConnectionError, ProxyError, ProxyTimeoutError
 
@@ -311,6 +315,261 @@ def _save_login_failure(stage, request_url, response, body, error, account, pass
     return f"{redact(error)}；{analysis}；诊断文件：{metadata_path}"
 
 
+class _PrewarmFallback(Exception):
+    """Internal signal to fall back to a fresh aiohttp request."""
+
+
+class _CaseInsensitiveHeaders:
+    def __init__(self, pairs: list[tuple[str, str]]):
+        self._items: dict[str, str] = {}
+        for key, value in pairs:
+            self._items[key.lower()] = value
+
+    def get(self, key: str, default: str = "") -> str:
+        return self._items.get(key.lower(), default)
+
+
+class _SimpleHttpResponse:
+    def __init__(self, url: str, status: int, headers: _CaseInsensitiveHeaders):
+        self.url = url
+        self.status = status
+        self.headers = headers
+        self.history: tuple = ()
+
+
+def _enable_tcp_nodelay(writer: asyncio.StreamWriter) -> None:
+    if not isinstance(writer, asyncio.StreamWriter):
+        return
+    raw_sock = writer.get_extra_info("socket")
+    if raw_sock is not None:
+        try:
+            raw_sock.setsockopt(socket_mod.IPPROTO_TCP, socket_mod.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
+
+def _parse_http_endpoint(url: str) -> tuple[str, str, int, str]:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"不支持的 HTTP 登录地址：{url}")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    return scheme, parsed.hostname, port, path
+
+
+@dataclass
+class PrewarmedHttpConnection:
+    """Pure TCP(+TLS) pre-handshaked socket with zero HTTP bytes sent before trigger."""
+
+    url: str
+    scheme: str
+    host: str
+    port: int
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+    created_at: float
+    proxy_url: Optional[str] = None
+    network_mode: str = "legacy"
+    _used: bool = False
+
+    def is_usable(
+        self,
+        url: str,
+        *,
+        max_age: float = 15.0,
+        proxy_url: Optional[str] = None,
+        network_mode: Optional[str] = None,
+    ) -> bool:
+        if self._used or self.writer.is_closing() or self.reader.at_eof():
+            return False
+        transport = getattr(self.writer, "transport", None)
+        if transport is not None and transport.is_closing():
+            return False
+        if (time.monotonic() - self.created_at) > max_age:
+            return False
+        if proxy_url != self.proxy_url:
+            return False
+        if network_mode is not None and network_mode != self.network_mode:
+            return False
+        try:
+            scheme, host, port, _ = _parse_http_endpoint(url)
+        except ValueError:
+            return False
+        return (scheme, host, port) == (self.scheme, self.host, self.port)
+
+    async def close(self) -> None:
+        self._used = True
+        if not self.writer.is_closing():
+            self.writer.close()
+        try:
+            await self.writer.wait_closed()
+        except Exception:
+            pass
+
+
+async def prewarm_login_tls(
+    login_url: Optional[str] = None,
+    *,
+    timeout: float = 10.0,
+    proxy_url: Optional[str] = None,
+    network_mode: str = "legacy",
+    ssl_context: Optional[ssl.SSLContext] = None,
+) -> PrewarmedHttpConnection:
+    """Open a pure TCP+TLS connection to ``login_url`` without sending any HTTP request."""
+    conf = {} if network_mode in {"system", "proxy"} else load_user_config()
+    if network_mode == "proxy" and not proxy_url:
+        raise ValueError("独立代理模式必须指定代理地址")
+    target_url = login_url or conf.get("login_url", default_config()["login_url"])
+    scheme, host, port, _ = _parse_http_endpoint(target_url)
+
+    from src.network.proxy import process_proxy, proxy_socket
+
+    effective_proxy = (
+        None if network_mode == "system"
+        else proxy_url if network_mode == "proxy"
+        else (proxy_url or process_proxy())
+    )
+    tls_ctx = (ssl_context or ssl.create_default_context()) if scheme == "https" else None
+    server_hostname = host if tls_ctx is not None else None
+
+    if effective_proxy:
+        raw_sock = await proxy_socket(effective_proxy, host, port, timeout)
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(sock=raw_sock, ssl=tls_ctx, server_hostname=server_hostname),
+                timeout=timeout,
+            )
+        except BaseException:
+            raw_sock.close()
+            raise
+    else:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port, ssl=tls_ctx, server_hostname=server_hostname),
+            timeout=timeout,
+        )
+    _enable_tcp_nodelay(writer)
+    return PrewarmedHttpConnection(
+        url=target_url,
+        scheme=scheme,
+        host=host,
+        port=port,
+        reader=reader,
+        writer=writer,
+        created_at=time.monotonic(),
+        proxy_url=effective_proxy,
+        network_mode=network_mode,
+    )
+
+
+async def _read_chunked_body(reader: asyncio.StreamReader) -> bytes:
+    chunks: list[bytes] = []
+    while True:
+        size_line = await reader.readline()
+        if not size_line:
+            raise aiohttp.ClientError("Chunked HTTP response truncated")
+        size_token = size_line.split(b";", 1)[0].strip()
+        chunk_size = int(size_token, 16)
+        if chunk_size == 0:
+            while True:
+                trailer = await reader.readline()
+                if trailer in (b"", b"\r\n", b"\n"):
+                    break
+            break
+        chunks.append(await reader.readexactly(chunk_size))
+        crlf = await reader.readexactly(2)
+        if crlf != b"\r\n":
+            raise aiohttp.ClientError("Invalid chunk delimiter in HTTP response")
+    return b"".join(chunks)
+
+
+def _decode_http_body(body: bytes, encoding: str) -> bytes:
+    enc = encoding.strip().lower()
+    if not enc or enc == "identity":
+        return body
+    if enc == "gzip":
+        return zlib.decompress(body, 16 + zlib.MAX_WBITS)
+    if enc == "deflate":
+        try:
+            return zlib.decompress(body)
+        except zlib.error:
+            return zlib.decompress(body, -zlib.MAX_WBITS)
+    return body
+
+
+async def _post_over_prewarmed(
+    conn: PrewarmedHttpConnection,
+    url: str,
+    params: dict[str, str],
+    headers: dict[str, str],
+    timeout: float,
+) -> tuple[_SimpleHttpResponse, bytes]:
+    conn._used = True
+    scheme, host, port, path = _parse_http_endpoint(url)
+    default_port = 443 if scheme == "https" else 80
+    host_header = host if port == default_port else f"{host}:{port}"
+    body_bytes = urllib.parse.urlencode(params).encode("utf-8")
+
+    request_lines = [
+        f"POST {path} HTTP/1.1",
+        f"Host: {host_header}",
+        f"Content-Length: {len(body_bytes)}",
+        "Accept-Encoding: identity",
+        "Connection: close",
+    ]
+    for key, value in headers.items():
+        if key.lower() not in {"host", "content-length", "connection", "accept-encoding"}:
+            request_lines.append(f"{key}: {value}")
+    raw_request = ("\r\n".join(request_lines) + "\r\n\r\n").encode("ascii") + body_bytes
+
+    try:
+        async with asyncio.timeout(timeout):
+            try:
+                conn.writer.write(raw_request)
+                await conn.writer.drain()
+                status_line = await conn.reader.readline()
+            except (ConnectionResetError, BrokenPipeError, OSError) as exc:
+                raise _PrewarmFallback(f"prewarmed write/status failed: {exc}") from exc
+
+            if not status_line:
+                raise _PrewarmFallback("prewarmed connection closed before status line")
+
+            parts = status_line.decode("iso-8859-1", errors="replace").strip().split(" ", 2)
+            if len(parts) < 2 or not parts[0].upper().startswith("HTTP/"):
+                raise aiohttp.ClientError(f"Invalid HTTP status line: {status_line!r}")
+            status = int(parts[1])
+
+            header_pairs: list[tuple[str, str]] = []
+            while True:
+                line = await conn.reader.readline()
+                if line in (b"", b"\r\n", b"\n"):
+                    break
+                decoded = line.decode("iso-8859-1", errors="replace").strip()
+                if ":" in decoded:
+                    k, v = decoded.split(":", 1)
+                    header_pairs.append((k.strip(), v.strip()))
+            resp_headers = _CaseInsensitiveHeaders(header_pairs)
+
+            if status in {301, 302, 303, 307, 308}:
+                raise _PrewarmFallback(f"HTTP {status} redirect requires aiohttp")
+
+            transfer_encoding = resp_headers.get("transfer-encoding").lower()
+            content_length = resp_headers.get("content-length")
+            if "chunked" in transfer_encoding:
+                body = await _read_chunked_body(conn.reader)
+            elif content_length:
+                body = await conn.reader.readexactly(int(content_length))
+            else:
+                body = await conn.reader.read()
+
+            body = _decode_http_body(body, resp_headers.get("content-encoding"))
+            return _SimpleHttpResponse(url, status, resp_headers), body
+    finally:
+        await conn.close()
+
+
 async def http_login(
     account: str,
     password: str,
@@ -322,14 +581,26 @@ async def http_login(
     proxy_url: Optional[str] = None,
     network_mode: str = "legacy",
     diagnostic_dir: Optional[str] = None,
+    *,
+    skip_role_query: bool = False,
+    concurrent_role_query: bool = False,
+    expected_user_id: Optional[str] = None,
+    prewarmed_connection: Optional[PrewarmedHttpConnection] = None,
 ) -> LoginResult:
-    """Query the configured role. Legacy browser_verification is ignored."""
+    """Query the configured role and perform HTTP login.
+
+    Optional Tier-2 optimizations:
+    - ``skip_role_query=True``: skips the extra ``newRegister.jsp`` round trip.
+    - ``concurrent_role_query=True``: runs role query and login in parallel.
+    - ``prewarmed_connection``: reuses a pure TCP(+TLS) pre-handshaked socket for ``login_url``.
+    """
     conf = {} if network_mode in {"system", "proxy"} else load_user_config()
     if network_mode == "proxy" and not proxy_url:
+        if prewarmed_connection is not None:
+            await prewarmed_connection.close()
         raise ValueError('独立代理模式必须指定代理地址')
-    request_timeout = aiohttp.ClientTimeout(
-        total=float(timeout if timeout is not None else conf.get("timeout", 30))
-    )
+    total_timeout = float(timeout if timeout is not None else conf.get("timeout", 30))
+    request_timeout = aiohttp.ClientTimeout(total=total_timeout)
     if login_url is None:
         login_url = conf.get("login_url", default_config()["login_url"])
     if register_url is None:
@@ -337,6 +608,8 @@ async def http_login(
             "register_url", default_config()["register_url"]
         )
     if isinstance(char_id, bool) or not isinstance(char_id, int) or char_id < 0:
+        if prewarmed_connection is not None:
+            await prewarmed_connection.close()
         return LoginResult(success=False, error_msg="charId 必须是非负整数")
 
     headers = {
@@ -346,8 +619,8 @@ async def http_login(
         "Referer": "https://aola.100bt.com/",
     }
 
-    stage = "role_query"
-    request_url = register_url
+    stage = "login" if skip_role_query else "role_query"
+    request_url = login_url if skip_role_query else register_url
     response = None
     response_body = b""
     try:
@@ -357,21 +630,70 @@ async def http_login(
         session_options = {"connector": proxy_connector(effective_proxy)} if effective_proxy else {}
         if network_mode in {"system", "proxy"}:
             session_options["trust_env"] = False
-        async with aiohttp.ClientSession(**session_options) as session:
-            async def post(url, params, name):
-                nonlocal stage, request_url, response, response_body
-                stage, request_url, response, response_body = name, url, None, b""
-                async with session.post(url, data=urllib.parse.urlencode(params),
-                                        headers=headers, timeout=request_timeout) as resp:
-                    response = resp
-                    response_body = await resp.read()
-                    resp.raise_for_status()
-                    return response_body.decode("utf-8", errors="replace")
 
-            role_text = await post(register_url, {"type": "query_role_info", "duoduoId": account}, "role_query")
+        login_params = build_login_params(account, password, char_id)
+
+        async def post_with_session(session, url, params, name):
+            nonlocal stage, request_url, response, response_body
+            stage, request_url, response, response_body = name, url, None, b""
+            async with session.post(url, data=urllib.parse.urlencode(params),
+                                    headers=headers, timeout=request_timeout) as resp:
+                response = resp
+                response_body = await resp.read()
+                resp.raise_for_status()
+                return response_body.decode("utf-8", errors="replace")
+
+        async def post_login(session=None):
+            nonlocal stage, request_url, response, response_body
+            if prewarmed_connection is not None and prewarmed_connection.is_usable(
+                login_url, proxy_url=effective_proxy, network_mode=network_mode
+            ):
+                stage, request_url, response, response_body = "login", login_url, None, b""
+                try:
+                    simple_resp, body = await _post_over_prewarmed(
+                        prewarmed_connection, login_url, login_params, headers, total_timeout
+                    )
+                    response = simple_resp
+                    response_body = body
+                    if simple_resp.status >= 400:
+                        raise aiohttp.ClientError(f"HTTP {simple_resp.status}")
+                    return body.decode("utf-8", errors="replace")
+                except _PrewarmFallback:
+                    pass
+            if session is not None:
+                return await post_with_session(session, login_url, login_params, "login")
+            async with aiohttp.ClientSession(**session_options) as fresh_session:
+                return await post_with_session(fresh_session, login_url, login_params, "login")
+
+        if skip_role_query:
+            login_text = await post_login()
+            result = parse_login_response(login_text)
+            validate_game_login(result, account, None)
+            if expected_user_id is not None and result.user_id != str(expected_user_id):
+                raise ValueError(f"角色校验失败：charId={char_id} 的 userId 不匹配")
+        elif concurrent_role_query:
+            async with aiohttp.ClientSession(**session_options) as session:
+                role_task = asyncio.create_task(
+                    post_with_session(session, register_url, {"type": "query_role_info", "duoduoId": account}, "role_query")
+                )
+                login_task = asyncio.create_task(post_login(session))
+                try:
+                    role_text, login_text = await asyncio.gather(role_task, login_task)
+                except BaseException:
+                    for pending in (role_task, login_task):
+                        if not pending.done():
+                            pending.cancel()
+                    await asyncio.gather(role_task, login_task, return_exceptions=True)
+                    raise
             role = select_role(parse_role_response(role_text), char_id)
-            result = parse_login_response(await post(login_url, build_login_params(account, password, char_id), "login"))
+            result = parse_login_response(login_text)
             validate_game_login(result, account, role)
+        else:
+            async with aiohttp.ClientSession(**session_options) as session:
+                role_text = await post_with_session(session, register_url, {"type": "query_role_info", "duoduoId": account}, "role_query")
+                role = select_role(parse_role_response(role_text), char_id)
+                result = parse_login_response(await post_login(session))
+                validate_game_login(result, account, role)
     except LoginBlockedError as e:
         result = LoginResult(success=False, error_msg=str(e), blocked_reason=e.reason)
     except ValueError as e:
@@ -382,6 +704,9 @@ async def http_login(
         result = LoginResult(success=False, error_msg=f"Proxy error: {e}")
     except asyncio.TimeoutError:
         result = LoginResult(success=False, error_msg="Login request timed out")
+    finally:
+        if prewarmed_connection is not None:
+            await prewarmed_connection.close()
     result.http_stage = stage
     result.http_status = response.status if response is not None else None
     if not result.success:

@@ -17,6 +17,7 @@ socket_client.py — TCP Socket 连接 + 二进制协议收发
 from __future__ import annotations
 import asyncio
 import logging
+import socket as socket_mod
 import struct
 import time
 import xml.etree.ElementTree as ET
@@ -103,10 +104,31 @@ class GameSocket:
         self.login_response: dict = {}
         self.active_room_id = -1
         self.active_room_name = ""
+        self._connected_endpoint: tuple[str, int] | None = None
 
     @property
     def connected(self) -> bool:
         return self._connected
+
+    @property
+    def connected_endpoint(self) -> tuple[str, int] | None:
+        return self._connected_endpoint
+
+    def set_session_id(self, session_id: str) -> None:
+        """Bind a freshly obtained session_id to a preconnected anonymous socket."""
+        if self._packet_num != -1:
+            raise RuntimeError("连接已发送过协议帧，无法替换 session_id")
+        self._msg_seq = MsgSeq(session_id)
+
+    def _enable_tcp_nodelay(self) -> None:
+        if not isinstance(self._writer, asyncio.StreamWriter):
+            return
+        raw_sock = self._writer.get_extra_info("socket")
+        if raw_sock is not None:
+            try:
+                raw_sock.setsockopt(socket_mod.IPPROTO_TCP, socket_mod.TCP_NODELAY, 1)
+            except OSError:
+                pass
 
     async def connect_tcp(self, host: str, port: int, timeout: float = 15.0) -> bool:
         """原始 TCP 连接 (Flash 端口)"""
@@ -125,27 +147,39 @@ class GameSocket:
                 self._reader, self._writer = await asyncio.wait_for(
                     asyncio.open_connection(host, port), timeout=timeout
                 )
+            self._enable_tcp_nodelay()
             self._connected = True
             self._use_ws = False
             self.disconnect_reason = ""
             self.active_room_id = -1
             self.active_room_name = ""
+            self._connected_endpoint = (host, port)
             print(f"[TCP] Transport established to {host}:{port}")
             # 读取 Flash 安全策略文件
             try:
-                policy = bytearray()
                 async with asyncio.timeout(2.0):
-                    while True:
-                        b = await self._reader.readexactly(1)
-                        if b[0] == 0:
-                            break
-                        policy.append(b[0])
-                if not _policy_allows_game_socket(bytes(policy), port):
+                    if isinstance(self._reader, asyncio.StreamReader):
+                        raw_policy = await self._reader.readuntil(b"\x00")
+                        policy = bytes(raw_policy[:-1])
+                    else:
+                        buf = bytearray()
+                        while True:
+                            b = await self._reader.readexactly(1)
+                            if b[0] == 0:
+                                break
+                            buf.append(b[0])
+                        policy = bytes(buf)
+                if not _policy_allows_game_socket(policy, port):
                     self.disconnect_reason = "TCP 安全策略无效或未允许当前游戏域名及端口"
                     await self.close()
                     print(f"[TCP] Connection failed: {self.disconnect_reason}")
                     return False
                 print(f"[TCP] Policy: {policy.decode('ascii', errors='replace')[:200]}")
+            except asyncio.LimitOverrunError:
+                self.disconnect_reason = "TCP 安全策略超过长度限制"
+                await self.close()
+                print(f"[TCP] Connection failed: {self.disconnect_reason}")
+                return False
             except asyncio.TimeoutError:
                 self.disconnect_reason = "TCP 安全策略等待超过 2 秒"
                 await self.close()
@@ -229,6 +263,7 @@ class GameSocket:
         self._writer = None
         self.active_room_id = -1
         self.active_room_name = ""
+        self._connected_endpoint = None
 
     # ── 发包 ──
     async def _send_raw(self, body: bytes) -> None:
@@ -601,6 +636,31 @@ async def _connect_tcp_with_retry(sock, host, port, timeout, window):
     return False
 
 
+async def preconnect_tcp(
+    host: str,
+    port: int,
+    *,
+    timeout: float = 15.0,
+    proxy_url: str | None = None,
+    network_mode: str = "legacy",
+) -> GameSocket | None:
+    """Establish an anonymous TCP connection and consume its Flash policy before login."""
+    if network_mode == "system":
+        sock = GameSocket("", network_mode="system")
+    elif network_mode == "proxy":
+        sock = GameSocket("", proxy_url=proxy_url, network_mode="proxy")
+    else:
+        sock = GameSocket("", proxy_url=proxy_url) if proxy_url else GameSocket("")
+    try:
+        if await sock.connect_tcp(host, port, timeout):
+            return sock
+    except BaseException:
+        await sock.close()
+        raise
+    await sock.close()
+    return None
+
+
 async def login_and_connect(
     zone, user_id: str, session_id: str,
     timeout: float = 15.0,
@@ -608,8 +668,33 @@ async def login_and_connect(
     network_mode: str = "legacy",
     tcp_retry_window: float | None = None,
     single_attempt: bool = False,
+    preconnected_socket: GameSocket | None = None,
 ) -> GameSocket | None:
     """TCP/WSS login; a retry window selects TCP only and retries before sending login."""
+    tcp_port = zone.flash_port or zone.port
+    if preconnected_socket is not None:
+        can_reuse = (
+            preconnected_socket.connected
+            and preconnected_socket.connected_endpoint == (zone.host, tcp_port)
+        )
+        if can_reuse:
+            retained = False
+            try:
+                preconnected_socket.set_session_id(session_id)
+                resp = await preconnected_socket.login(
+                    f"{zone.zone_index} {zone.zone_name}",
+                    user_id, session_id
+                )
+                if resp is not None and ((tcp_retry_window is None and not single_attempt) or resp.get('_cmd') == 'logOK'):
+                    retained = True
+                    return preconnected_socket
+                return None
+            finally:
+                if not retained:
+                    await preconnected_socket.close()
+        else:
+            await preconnected_socket.close()
+
     if network_mode == "system":
         sock = GameSocket(session_id, network_mode="system")
     elif network_mode == "proxy":
@@ -619,7 +704,6 @@ async def login_and_connect(
     retained = False
     try:
         # 策略 2: 原始 TCP (Flash port)
-        tcp_port = zone.flash_port or zone.port
         connected = (await _connect_tcp_with_retry(sock, zone.host, tcp_port, timeout, tcp_retry_window)
                      if tcp_retry_window is not None and not single_attempt
                      else await sock.connect_tcp(zone.host, tcp_port, timeout))

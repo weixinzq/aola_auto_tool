@@ -18,7 +18,7 @@ EXT_DAILY_TASK = 30    # DailyTaskExtension: 每日任务
 EXT_ACTIVITY   = 1008  # 活动
 
 async def init_game(
-    sock: GameSocket, last_login_time: int = 0, delay_ms: int = 100
+    sock: GameSocket, last_login_time: int = 0, delay_ms: int = 0
 ) -> None:
     """
     游戏初始化 — 对照 BootLoader.ts:77-96

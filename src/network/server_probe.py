@@ -7,9 +7,9 @@ import math
 from time import monotonic
 
 from src.accounts.login import http_login
-from src.accounts.session import start_player_initialization
+from src.accounts.session import start_player_initialization, wait_and_prewarm_for_login
 from src.network.context import AppContext, MessageRouter
-from src.network.socket_client import GameSocket
+from src.network.socket_client import GameSocket, preconnect_tcp
 from src.service.execution_runner import run_execution
 
 
@@ -76,23 +76,85 @@ async def _probe_once(config, target, timeout, outcome, redactor, transport, ste
         row.update(status="running", stage="authenticate", started_at=now())
         socket = None
         context = None
+        prewarmed_conn = config.pop("prewarmed_connection", None)
+        preconn_sock = config.pop("preconnected_socket", None)
+        parallel_tcp_task = None
+
+        async def _close_unused_speculative(active_socket):
+            nonlocal prewarmed_conn, preconn_sock, parallel_tcp_task
+            if prewarmed_conn is not None:
+                try:
+                    await prewarmed_conn.close()
+                finally:
+                    prewarmed_conn = None
+            if parallel_tcp_task is not None:
+                if not parallel_tcp_task.done():
+                    parallel_tcp_task.cancel()
+                try:
+                    spec = await parallel_tcp_task
+                except BaseException:
+                    spec = None
+                parallel_tcp_task = None
+                if spec is not None and spec is not active_socket:
+                    await close_socket(spec, max(1, timeout))
+            if preconn_sock is not None and preconn_sock is not active_socket:
+                try:
+                    await close_socket(preconn_sock, max(1, timeout))
+                finally:
+                    preconn_sock = None
+
         def phase_timeout():
             remaining = (deadline - datetime.now(timezone.utc)).total_seconds() if deadline else timeout
             if remaining <= 0:
                 raise TimeoutError("测试窗口已结束")
             return min(timeout, remaining)
         try:
+            fast_login = bool(config.get("fast_login"))
             cached = authentication_cache.pop("authenticated", None) if authentication_cache is not None else None
             if cached:
                 login, authenticated_at = cached
+                if prewarmed_conn is not None:
+                    await prewarmed_conn.close()
+                    prewarmed_conn = None
             else:
+                want_parallel_tcp = (
+                    transport == "flash"
+                    and preconn_sock is None
+                    and bool(config.get("parallel_tcp") or fast_login)
+                    and bool(target.get("host"))
+                    and int(target.get("flash_port") or 0) > 0
+                )
+                extra_http_kwargs = {}
+                if "skip_role_query" in config:
+                    extra_http_kwargs["skip_role_query"] = bool(config["skip_role_query"])
+                elif fast_login and not config.get("concurrent_role_query"):
+                    extra_http_kwargs["skip_role_query"] = True
+                if config.get("concurrent_role_query"):
+                    extra_http_kwargs["concurrent_role_query"] = True
+                if config.get("expected_user_id"):
+                    extra_http_kwargs["expected_user_id"] = str(config["expected_user_id"])
+                if prewarmed_conn is not None:
+                    extra_http_kwargs["prewarmed_connection"] = prewarmed_conn
+                    prewarmed_conn = None
                 async with asyncio.timeout(phase_timeout()):
+                    if want_parallel_tcp:
+                        parallel_tcp_task = asyncio.create_task(
+                            preconnect_tcp(
+                                target["host"],
+                                target["flash_port"],
+                                timeout=timeout,
+                                network_mode=config.get("network_mode", "system"),
+                                **({"proxy_url": config["proxy_url"]} if config.get("proxy_url") else {}),
+                            ),
+                            name="probe-parallel-tcp",
+                        )
                     login = await http_login(config["account"], config["password"],
                         char_id=config.get("char_id", 0), login_url=config.get("login_url"),
                         register_url=config.get("register_url"), browser_verification=False,
                         network_mode=config.get('network_mode', 'system'), timeout=timeout,
                         diagnostic_dir=config.get("diagnostic_dir"),
-                        **({'proxy_url': config['proxy_url']} if config.get('proxy_url') else {}))
+                        **({'proxy_url': config['proxy_url']} if config.get('proxy_url') else {}),
+                        **extra_http_kwargs)
                 authenticated_at = now()
             row["stage_durations_ms"]["authenticate"] = round((monotonic() - stage_started) * 1000, 1)
             redactor.add(login.session_id)
@@ -129,11 +191,34 @@ async def _probe_once(config, target, timeout, outcome, redactor, transport, ste
             stage_started = monotonic()
             if authentication_cache is not None:
                 authentication_cache["authenticated"] = (login, authenticated_at)
-            socket = GameSocket(login.session_id, network_mode=config.get('network_mode', 'system'),
-                                **({'proxy_url': config['proxy_url']} if config.get('proxy_url') else {}))
-            async with asyncio.timeout(phase_timeout()):
-                connected = await (socket.connect_tcp(server.host, server.flash_port, timeout)
-                    if transport == "flash" else socket.connect_ws(server.domain, server.h5_port, timeout))
+            if parallel_tcp_task is not None:
+                try:
+                    async with asyncio.timeout(phase_timeout()):
+                        preconn_sock = await parallel_tcp_task
+                except Exception:
+                    preconn_sock = None
+                finally:
+                    parallel_tcp_task = None
+            reused_tcp = (
+                transport == "flash"
+                and preconn_sock is not None
+                and preconn_sock.connected
+                and preconn_sock.connected_endpoint == (server.host, server.flash_port)
+            )
+            if reused_tcp:
+                preconn_sock.set_session_id(login.session_id)
+                socket = preconn_sock
+                preconn_sock = None
+                connected = True
+            else:
+                if preconn_sock is not None:
+                    await close_socket(preconn_sock, max(1, timeout))
+                    preconn_sock = None
+                socket = GameSocket(login.session_id, network_mode=config.get('network_mode', 'system'),
+                                    **({'proxy_url': config['proxy_url']} if config.get('proxy_url') else {}))
+                async with asyncio.timeout(phase_timeout()):
+                    connected = await (socket.connect_tcp(server.host, server.flash_port, timeout)
+                        if transport == "flash" else socket.connect_ws(server.domain, server.h5_port, timeout))
             row["stage_durations_ms"]["connect"] = round((monotonic() - stage_started) * 1000, 1)
             row["connection_status"] = "succeeded" if connected else "failed"
             if not connected:
@@ -202,6 +287,7 @@ async def _probe_once(config, target, timeout, outcome, redactor, transport, ste
             if row["stage"] in {"authenticate", "connect", "login", "initialize", "execute"} and row["stage"] not in row["stage_durations_ms"]:
                 row["stage_durations_ms"][row["stage"]] = round((monotonic() - stage_started) * 1000, 1)
             try:
+                await _close_unused_speculative(socket)
                 if socket is not None:
                     async def close(context=context, socket=socket):
                         if context is not None:
@@ -247,8 +333,33 @@ async def probe_server(config, target, timeout, outcome, redactor, *, steps=(), 
                 tick = start + timedelta(seconds=slot)
                 if slot >= attempts or tick >= deadline or datetime.now(timezone.utc) >= deadline:
                     break
-                await asyncio.sleep(max(0, (tick - datetime.now(timezone.utc)).total_seconds()))
+                if config.get("fast_login") or config.get("prewarm_tls"):
+                    warmed = await wait_and_prewarm_for_login(
+                        tick,
+                        login_url=config.get("login_url"),
+                        proxy_url=config.get("proxy_url"),
+                        network_mode=config.get("network_mode", "system"),
+                        prewarm_tls=bool(config.get("prewarm_tls", True)) and not (authentication_cache and "authenticated" in authentication_cache),
+                        prewarm_lead=float(config.get("prewarm_lead", 1.5)),
+                        preconnect_target=(
+                            (target["host"], target["flash_port"])
+                            if transport == "flash" and config.get("preconnect_tcp") and target.get("host") and target.get("flash_port")
+                            else None
+                        ),
+                        preconnect_lead=float(config.get("preconnect_lead", 0.5)),
+                        timeout=min(5.0, float(timeout)),
+                    )
+                    if warmed["prewarmed_connection"] is not None:
+                        config["prewarmed_connection"] = warmed["prewarmed_connection"]
+                    if warmed["preconnected_socket"] is not None:
+                        config["preconnected_socket"] = warmed["preconnected_socket"]
+                else:
+                    await asyncio.sleep(max(0, (tick - datetime.now(timezone.utc)).total_seconds()))
                 if datetime.now(timezone.utc) >= deadline:
+                    if config.get("prewarmed_connection") is not None:
+                        await config.pop("prewarmed_connection").close()
+                    if config.get("preconnected_socket") is not None:
+                        await config.pop("preconnected_socket").close()
                     break
             current = {}
             prefix = f"{target['host']}:{target[transport + '_port']} {transport} 第{attempt}/{attempts}次"

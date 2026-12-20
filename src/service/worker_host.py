@@ -13,7 +13,13 @@ from urllib.parse import urlsplit
 import aiohttp
 from pydantic import TypeAdapter
 
+from src.accounts.login import prewarm_login_tls
 from src.accounts.manager import AccountConnection, AccountSpec
+from src.accounts.session import (
+    cached_zone_endpoint,
+    sleep_until_precise,
+    wait_and_prewarm_for_login,
+)
 from src.service.contracts import StepSpec, ServiceError
 from src.service.execution import MessageService, ScriptRegistry
 from src.service.execution_runner import run_execution
@@ -57,6 +63,7 @@ class WorkerHost:
         self.connections = {}
         self.probing = set()
         self.commands = {}
+        self._prewarmed = {}
         self.registry = ScriptRegistry(MessageService(), lazy=True)
         self.redactor = Redactor(None)
         self.redactor.add(process_proxy())
@@ -146,7 +153,23 @@ class WorkerHost:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
             await asyncio.gather(*(connection.disconnect() for connection in self.connections.values()))
+            prewarmed = list(self._prewarmed.values())
+            self._prewarmed.clear()
+            await asyncio.gather(*(conn.close() for conn in prewarmed), return_exceptions=True)
             return {}
+        if operation == "prewarm":
+            config = connection_config(data.get("config", {}))
+            old = self._prewarmed.pop(account_id, None)
+            if old is not None:
+                await old.close()
+            conn = await prewarm_login_tls(
+                login_url=config.get("login_url"),
+                timeout=float(data.get("timeout", 5.0)),
+                proxy_url=config.get("proxy_url"),
+                network_mode=config.get("network_mode", "system"),
+            )
+            self._prewarmed[account_id] = conn
+            return {"prewarmed": True, "host": conn.host, "port": conn.port}
         if operation == "server_probe":
             if account_id in self.connections or account_id in self.probing:
                 raise ServiceError("worker_account_busy", "账号已经存在于执行进程", 409)
@@ -156,7 +179,35 @@ class WorkerHost:
             try:
                 if data.get("start_at"):
                     start = datetime.fromisoformat(data["start_at"])
-                    await asyncio.sleep(max(0, (start - datetime.now(timezone.utc)).total_seconds()))
+                    if config.get("fast_login") or config.get("prewarm_tls"):
+                        target = data["target"]
+                        preconnect_target = (
+                            (target["host"], target["flash_port"])
+                            if (
+                                config.get("preconnect_tcp")
+                                and target.get("transport") == "flash"
+                                and target.get("host")
+                                and target.get("flash_port")
+                            )
+                            else None
+                        )
+                        warmed = await wait_and_prewarm_for_login(
+                            start,
+                            login_url=config.get("login_url"),
+                            proxy_url=config.get("proxy_url"),
+                            network_mode=config.get("network_mode", "system"),
+                            prewarm_tls=bool(config.get("prewarm_tls", True)),
+                            prewarm_lead=float(config.get("prewarm_lead", 1.5)),
+                            preconnect_target=preconnect_target,
+                            preconnect_lead=float(config.get("preconnect_lead", 0.5)),
+                            timeout=min(5.0, float(data.get("timeout", 15))),
+                        )
+                        if warmed["prewarmed_connection"] is not None:
+                            config["prewarmed_connection"] = warmed["prewarmed_connection"]
+                        if warmed["preconnected_socket"] is not None:
+                            config["preconnected_socket"] = warmed["preconnected_socket"]
+                    else:
+                        await sleep_until_precise(start)
                     if datetime.now(timezone.utc) >= datetime.fromisoformat(data["start_before"]):
                         outcome.update(flash=transport_result(), h5=transport_result())
                         for name in ("flash", "h5"):
@@ -169,15 +220,57 @@ class WorkerHost:
                                    steps=steps, attempts=data.get("attempts", 1), log=self.log, window=data.get("window"))
                 return outcome
             finally:
+                if config.get("prewarmed_connection") is not None:
+                    await config.pop("prewarmed_connection").close()
+                if config.get("preconnected_socket") is not None:
+                    await config.pop("preconnected_socket").close()
                 self.probing.discard(account_id)
         if operation == "connect":
             if account_id in self.connections or account_id in self.probing:
                 raise ServiceError("worker_account_busy", "账号已经存在于执行进程", 409)
             config = connection_config(data["config"])
             self.redactor.collect(config)
-            connection = self.factory(AccountSpec(data["label"], config))
-            self.connections[account_id] = connection
-            connected = await connection.connect(retries=1)
+            prewarmed_from_op = self._prewarmed.pop(account_id, None)
+            if prewarmed_from_op is not None:
+                config["prewarmed_connection"] = prewarmed_from_op
+            try:
+                if data.get("start_at"):
+                    start = datetime.fromisoformat(data["start_at"])
+                    if config.get("fast_login") or config.get("prewarm_tls"):
+                        preconnect_target = None
+                        if config.get("preconnect_tcp"):
+                            host = config.get("zone_host")
+                            port = int(config.get("zone_flash_port") or 0)
+                            preconnect_target = (
+                                (str(host), port)
+                                if host and port > 0
+                                else cached_zone_endpoint(int(config.get("zone_index", 1)))
+                            )
+                        warmed = await wait_and_prewarm_for_login(
+                            start,
+                            login_url=config.get("login_url"),
+                            proxy_url=config.get("proxy_url"),
+                            network_mode=config.get("network_mode", "system"),
+                            prewarm_tls=bool(config.get("prewarm_tls", True)) and config.get("prewarmed_connection") is None,
+                            prewarm_lead=float(config.get("prewarm_lead", 1.5)),
+                            preconnect_target=preconnect_target,
+                            preconnect_lead=float(config.get("preconnect_lead", 0.5)),
+                            timeout=min(5.0, float(config.get("timeout", 15))),
+                        )
+                        if warmed["prewarmed_connection"] is not None:
+                            config["prewarmed_connection"] = warmed["prewarmed_connection"]
+                        if warmed["preconnected_socket"] is not None:
+                            config["preconnected_socket"] = warmed["preconnected_socket"]
+                    else:
+                        await sleep_until_precise(start)
+                connection = self.factory(AccountSpec(data["label"], config))
+                self.connections[account_id] = connection
+                connected = await connection.connect(retries=1)
+            finally:
+                if config.get("prewarmed_connection") is not None:
+                    await config.pop("prewarmed_connection").close()
+                if config.get("preconnected_socket") is not None:
+                    await config.pop("preconnected_socket").close()
             context = connection.context
             if context is not None:
                 login = getattr(context, "login_result", None)
@@ -192,6 +285,9 @@ class WorkerHost:
                     "last_error": self.redactor.clean(connection.last_error),
                     "login_block_reason": connection.login_block_reason}
         if operation == "disconnect":
+            prewarmed = self._prewarmed.pop(account_id, None)
+            if prewarmed is not None:
+                await prewarmed.close()
             connection = self.connections.get(account_id)
             if connection is not None:
                 await connection.disconnect()
@@ -264,6 +360,9 @@ class WorkerHost:
             await asyncio.gather(*list(self.commands.values()), return_exceptions=True)
             try:
                 await asyncio.gather(*(connection.disconnect() for connection in self.connections.values()), return_exceptions=True)
+                prewarmed = list(self._prewarmed.values())
+                self._prewarmed.clear()
+                await asyncio.gather(*(conn.close() for conn in prewarmed), return_exceptions=True)
                 self._log_stopping = True
                 self._log_ready.set()
                 await log_sender
